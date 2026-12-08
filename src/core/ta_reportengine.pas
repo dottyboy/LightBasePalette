@@ -551,6 +551,8 @@ begin
   Result.Fmt := Src.Fmt; Result.Address := Src.Address; Result.PicBytes := Src.PicBytes;
   Result.Bold := Src.Bold; Result.Italic := Src.Italic; Result.Underline := Src.Underline;
   Result.Deferred := False;
+  { bez fonta bi se tekst slozen u DejaVu Sans crtao drugim slovima, pa bi se rijeci preklapale }
+  Result.FontName := Src.FontName; Result.Mono := Src.Mono;
   Result.X := Src.X; Result.Y := Src.Y; Result.W := Src.W; Result.H := Src.H;
   Result.PageNo := Src.PageNo; Result.Border := Src.Border; Result.FontPx := Src.FontPx;
   Result.Color := Src.Color; Result.Fill := Src.Fill;

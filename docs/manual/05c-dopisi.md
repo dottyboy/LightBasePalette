@@ -1,16 +1,16 @@
 # Dopisi
 
-![Uređivač dopisa: primatelji, SQL stavki, stupci tablice i tekst s poljima](slike/dopis-uredjivac.png)
+![Uređivač dopisa: postavke lijevo, desno A4 list s poljima, tablicom i logotipom](slike/dopis-uredjivac.png)
 
-![Pregled dopisa: opomena s tablicom neplaćenih računa i ukupnim iznosom](slike/dopis-pregled.png)
+![Pregled dopisa: opomena s logotipom, tablicom neplaćenih računa i potpisom](slike/dopis-pregled.png)
 
-**Dopis** je tekst s poljima i tablicom, kao Wordov „spajanje korespondencije”: za svaki redak izvora (primatelja) program složi jedan dopis na novoj stranici.
-Tipičan primjer je **opomena**: svakoj firmi koja duguje ide dopis s popisom neplaćenih računa (broj, datum, dospijeće, iznos) i ukupnim iznosom.
-Isti dopis možeš pregledati, ispisati, spremiti kao **PDF** ili **Word (.docx)** koji se dalje uređuje u Wordu ili LibreOffice Writeru.
+**Dopis** je tekst s poljima i tablicom, kao Wordovo „spajanje korespondencije”: za svaki redak izvora (primatelja) program složi jedan dopis na novoj stranici.
+Tipičan primjer je **opomena**: svakoj firmi koja duguje ide dopis s popisom neplaćenih računa i ukupnim iznosom.
+Dopis pišeš na A4 listu onako kako će izaći. Isti dopis možeš pregledati, ispisati, spremiti kao **PDF** ili **Word (.docx)**.
 
 Dopisi imaju vlastitu karticu **Dopisi** i izbornik **Dopis**: *Novi dopis…*, *Uredi dopis*, *Pregled*, *Spremi kao Word (.docx)…*, *Spremi kao PDF…*, *Obriši dopis*.
 
-## Što se zadaje
+## Što se zadaje lijevo
 
 | Polje | Značenje |
 |---|---|
@@ -18,8 +18,28 @@ Dopisi imaju vlastitu karticu **Dopisi** i izbornik **Dopis**: *Novi dopis…*, 
 | **Filter** | SQL uvjet koji bira primatelje, npr. `id IN (SELECT partner_id FROM racuni WHERE placeno = 0)` (samo firme s neplaćenim računima) |
 | **SQL stavki** | upit koji daje retke tablice u dopisu; `{polje}` je vrijednost polja primatelja, npr. `WHERE partner_id = {id}` |
 | **Stupci tablice** | po jedan redak `polje|Naslov|oblik|poravnanje|udio`; oblik npr. `0.00`, poravnanje `left`/`right`/`center`, udio je relativna širina stupca. Prazno = svi stupci upita |
-| **Zbroj stupca** | stupac čiji se zbroj ispisuje u zadnjem retku tablice i kao `[ukupno]` |
-| **Tekst dopisa** | tekst s oznakama iz sljedeće tablice |
+| **Zbroj stupca**, **Naziv zbroja** | stupac čiji se zbroj ispisuje u zadnjem retku tablice i kao `[ukupno]`; tekst tog retka |
+| **Veličina slova** | osnovna veličina teksta dopisa, u točkama zaslona (zadano 15) |
+
+## Pisanje na listu
+
+* Tekst se piše i oblikuje izravno na listu: podebljano, kurziv, podcrtano, boja, veličina, poravnanje, natuknice, poništavanje (**Ctrl+Z**).
+* **Polje** je pločica, npr. `‹naziv›`: ubaci ga s popisa iznad lista ili utipkaj `[naziv]`. Pločica se briše i premješta cijela.
+* **Tablica stavki** (`[tablica]`) stoji u vlastitom retku. U listu se vide redci prvog primatelja (najviše 5), a **širine stupaca** mijenjaš povlačenjem crte između njih.
+* **Logo i potpis** (`[logo]`, `[potpis]`) stoje u vlastitom retku; veličinu mijenjaš povlačenjem kvadratića u kutu slike. Slike se zadaju u *Aplikacija → Poslovanje → Podaci o tvrtki* (PNG ili JPEG, najviše 1,5 MB) i vrijede za sve dopise u bazi.
+
+![Podaci o tvrtki: naziv, adresa, IBAN, logo i potpis](slike/podaci-o-tvrtki.png)
+
+## Zaglavlje, podnožje i broj stranice
+
+Gumbima **Zaglavlje…** i **Podnožje…** (ili dvoklikom na vrh odnosno dno lista) upisuje se tekst koji se ponavlja na svakom listu.
+U njima rade polja, slike i `[stranica]` / `[stranica_ukupno]`, brojani posebno za svakog primatelja.
+
+## Pravi podaci
+
+Kvačica **Pravi podaci** umjesto uređivača pokazuje gotove listove jednog primatelja, onakve kakvi će se ispisati, a strelicama `<` `>` listaš primatelje.
+Tako prije ispisa vidiš čiji je naziv predug ili čija tablica prelazi na drugi list. Prikaz koristi ono što je upravo upisano, i prije spremanja.
+Za uređivanje makni kvačicu.
 
 ## Oznake u tekstu
 
@@ -29,44 +49,23 @@ Dopisi imaju vlastitu karticu **Dopisi** i izbornik **Dopis**: *Novi dopis…*, 
 | `[polje|0.00]` | isto s oblikom |
 | `{izraz}` | rezultat izraza, npr. `{Zaokruzi([dug] * 1.1, 2)}` |
 | `[tablica]` | (sama u retku) tablica stavki |
+| `[logo]`, `[potpis]` | (sama u retku) slika iz podataka o tvrtki |
 | `[ukupno]` | zbroj stupca *Zbroj stupca* (oblik `0.00`) |
 | `[stavki]` | broj redaka tablice |
 | `[datum]`, `[vrijeme]`, `[korisnik]` | današnji datum, vrijeme, prijavljeni korisnik |
-| `[firma_naziv]`, `[firma_adresa]`, `[firma_mjesto]`, `[firma_iban]` | podaci iz *Aplikacija → Podaci o tvrtki* |
+| `[firma_naziv]`, `[firma_adresa]`, `[firma_mjesto]`, `[firma_iban]` | podaci o tvrtki |
+| `[stranica]`, `[stranica_ukupno]` | samo u zaglavlju i podnožju |
 
-Početak retka: `>` poravna udesno, `^` na sredinu, `#` podebljava (mogu se kombinirati, npr. `#>`). Prazan redak je razmak. Dug redak se sam prelama.
-Ako tablica ne stane na stranicu, nastavlja se na sljedeću s ponovljenim zaglavljem.
+Ako tablica ne stane na list, nastavlja se na sljedećem s ponovljenim zaglavljem tablice.
 
-## Primjer: opomena
+## Stariji dopisi
 
-```
-#>[firma_naziv]
->[firma_adresa], [firma_mjesto]
-
-#[naziv]
-[adresa]
-[postanski] [grad]
-
-#Predmet: opomena za neplaćene račune
-
-Poštovani,
-
-na dan [datum] imate [stavki] neplaćenih računa:
-[tablica]
-Ukupan dug iznosi [ukupno] EUR.
-
-S poštovanjem,
-[firma_naziv]
-```
-
-SQL stavki: `SELECT broj, datum, dospijece, iznos FROM racuni WHERE partner_id = {id} AND placeno = 0 ORDER BY datum`.
-Stupci: `broj|Broj računa||left|2`, `datum|Datum||left|2`, `dospijece|Dospijeće||left|2`, `iznos|Iznos (EUR)|0.00|right|3`. Zbroj stupca: `iznos`.
-
-Gotov primjer je u *Baza → Nova: primjer s blokovima (mali obrt)…*: dopis **Opomena** (dvije firme, prva s jednim, druga s četiri neplaćena računa), gumbi *Opomene dužnicima (pregled)* i *Opomene u Word* na glavnom izborniku.
+Dopis napisan kao običan tekst (`>` desno, `^` sredina, `#` podebljano na početku retka) radi i dalje. Kad ga otvoriš u uređivaču, te su oznake već pretvorene u oblikovanje, a u novom se obliku sprema tek na **Spremi**.
+Gotov primjer takvog dopisa je u *Baza → Nova: primjer s blokovima (mali obrt)…*: dopis **Opomena**, s gumbima *Opomene dužnicima (pregled)* i *Opomene u Word* na glavnom izborniku.
 
 ## Word i PDF
 
-* **Word (.docx):** tekst i tablica ostaju uredljivi (naslovi, poravnanje, podebljano, tablica sa zaglavljem i zbrojem); svaki primatelj počinje novom stranicom. Isprobano s LibreOfficeom.
+* **Word (.docx):** tekst, tablica i slike ostaju uredljivi; svaki primatelj počinje novom stranicom. Zaglavlje i podnožje stoje na početku i na kraju svakog dopisa, a ne kao Wordovo zaglavlje stranice.
 * **PDF** i **HTML:** isti izgled kao pregled; font DejaVu Sans.
 * Iz makroa: `exportletter: Opomena > datoteka.docx` (ili `.pdf`, `.html`), `openletter: Opomena`; za jednog primatelja `Opomena@ključ`, gdje je ključ vrijednost **prvog polja** izvora primatelja (obično `id`).
 

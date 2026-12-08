@@ -2620,6 +2620,101 @@ end;
 
 { dopisi: tekst s poljima i tablicom }
 { the page editor: tiles for fields, round trip, pages, and the same line breaks as the print }
+{ macro commands run from a button of a running form (not only from the bare macro engine) }
+procedure TestFormMacroCommands;
+var
+  Db: TAppDb;
+  D: TaFormDef;
+  R: TaFormRunner;
+  C: TaControlDef;
+  Q: TZQuery;
+
+  function Ctl(const AKind, AName, ASource: string; ATop: Integer): TaControlDef;
+  begin
+    Result := TaControlDef.Create;
+    Result.Kind := AKind; Result.Name := AName; Result.ControlSource := ASource;
+    Result.Left := 10; Result.Top := ATop; Result.Width := 160; Result.Height := 24;
+    D.Add(Result);
+  end;
+
+begin
+  if FileExists('/tmp/ta_formmacro.db') then DeleteFile('/tmp/ta_formmacro.db');
+  Db := TAppDb.Create;
+  try
+    Db.Open('/tmp/ta_formmacro.db');
+    ActiveDb := Db;
+    Db.Conn.ExecuteDirect('CREATE TABLE stanja (id INTEGER PRIMARY KEY, naziv TEXT)');
+    Db.Conn.ExecuteDirect('CREATE TABLE s (id INTEGER PRIMARY KEY, stanje INTEGER, tekst TEXT, skriveno TEXT)');
+    Db.Conn.ExecuteDirect('INSERT INTO stanja VALUES (1, ''novo''), (2, ''gotovo'')');
+    Db.Conn.ExecuteDirect('INSERT INTO s VALUES (1, 1, ''a'', ''''), (2, 1, ''b'', '''')');
+    Db.SaveObject('_sys_macros', 'Oznaci', 'set: stanje = 2' + LineEnding + 'set: tekst = "upisano"' + LineEnding + 'set: skriveno = "x" & "y"' + LineEnding +
+      'caption: lbl = "gotovo"' + LineEnding + 'save' + LineEnding + 'next');
+    D := TaFormDef.Create;
+    D.Name := 'F'; D.RecordSource := 's'; D.Width := 300; D.Height := 200;
+    C := Ctl('ComboBox', 'stanje', 'stanje', 10); C.RowSource := 'SELECT id, naziv FROM stanja ORDER BY id';
+    Ctl('TextBox', 'tekst', 'tekst', 40);
+    C := Ctl('Label', 'lbl', '', 70); C.Caption := 'pocetak';
+    R := TaFormRunner.CreateRunner(nil, Db, D);
+    try
+      R.DoAction('macro:Oznaci');
+      Q := Db.NewQuery('SELECT stanje, tekst, skriveno FROM s WHERE id = 1'); Q.Open;
+      Check((Q.Fields[0].AsInteger = 2) and (Q.Fields[1].AsString = 'upisano') and (Q.Fields[2].AsString = 'xy'),
+        'form macro: set writes a keyed list, a text box and a field without a control: ' + Q.Fields[0].AsString + '/' + Q.Fields[1].AsString + '/' + Q.Fields[2].AsString);
+      Q.Free;
+      Check(TLabel(R.ControlByName('lbl')).Caption = 'gotovo', 'form macro: caption changes the label');
+      R.DoAction('visible: lbl = 1 = 2');
+      Check(not R.ControlByName('lbl').Visible, 'form macro: a command given straight to a button works too');
+    finally
+      R.Free;
+    end;
+  finally
+    ActiveDb := nil;
+    Db.Free;
+  end;
+end;
+
+{ a long text that grows over several lines keeps the font it was measured with }
+procedure TestGrownTextFont;
+var
+  Db: TAppDb;
+  Rd: TaReportDef;
+  It: TaControlDef;
+  En: TaReportEngine;
+  Rep: TaRenderedReport;
+  I, N, Plain: Integer;
+begin
+  if FileExists('/tmp/ta_grow.db') then DeleteFile('/tmp/ta_grow.db');
+  Db := TAppDb.Create;
+  try
+    Db.Open('/tmp/ta_grow.db');
+    ActiveDb := Db;
+    Db.Conn.ExecuteDirect('CREATE TABLE t (id INTEGER PRIMARY KEY, opis TEXT)');
+    Db.Conn.ExecuteDirect('INSERT INTO t VALUES (1, ''jedan vrlo dugi opis koji sigurno ne stane u jedan redak uskog polja izvjesca i zato raste'')');
+    Rd := TaReportDef.Create;
+    Rd.Name := 'G'; Rd.RecordSource := 't';
+    It := TaControlDef.Create;
+    It.Kind := 'TextBox'; It.Name := 'txtopis'; It.Section := 'Detail'; It.ControlSource := 'opis';
+    It.Left := 0; It.Top := 0; It.Width := 160; It.Height := 20; It.SetX('growLines', '8');
+    Rd.Add(It);
+    En := TaReportEngine.Create(Db, Rd);
+    Rep := En.Render;
+    N := 0; Plain := 0;
+    for I := 0 to Rep.Page(0).Items.Count - 1 do
+      with TaRItem(Rep.Page(0).Items[I]) do
+        if (Kind = 'Text') and (Pos('opis', Text) + Pos('dugi', Text) + Pos('izvjesca', Text) + Pos('raste', Text) > 0) then
+        begin
+          if FontName = RtFontName then Inc(N) else Inc(Plain);
+        end;
+    Check((N >= 2) and (Plain = 0), 'report: grown text keeps its font (' + IntToStr(N) + ' with it, ' + IntToStr(Plain) + ' without)');
+    Rep.Free;
+    En.Free;
+    Rd.Free;
+  finally
+    ActiveDb := nil;
+    Db.Free;
+  end;
+end;
+
 procedure TestLetterPage;
 var
   F: TForm;
@@ -2731,6 +2826,7 @@ var
   Bm: TBitmap;
   Png: TPortableNetworkGraphic;
   Psz: TRtPicSize;
+  Ks, Ns: TStringList;
 begin
   if FileExists('/tmp/ta_letters.db') then DeleteFile('/tmp/ta_letters.db');
   Db := TAppDb.Create;
@@ -2871,6 +2967,9 @@ begin
       'broj|Broj||left|70' + LineEnding + '# napomena' + LineEnding + 'iznos|iznos|||30', 'letter table: dragged widths go into the column list');
     Check(LetterColumnsWithWeights('', ['a', 'b'], [40, 60]) = 'a|a|||40' + LineEnding + 'b|b|||60', 'letter table: widths make a list when there was none');
     TestLetterPage;
+    TestFormMacroCommands;
+    TestGrownTextFont;
+    ActiveDb := Db;
 
     { header, footer, page numbers and pictures }
     Bm := TBitmap.Create;
@@ -2950,6 +3049,18 @@ begin
     end;
     LetterRemovePicture(Db, 'logo');
     Check(LetterPictureBytes(Db, 'logo') = '', 'letter frame: the picture can be removed');
+    { the recipients to leaf through with real data }
+    Ks := TStringList.Create;
+    Ns := TStringList.Create;
+    try
+      Check(LetterRecipients(Db, D, Ks, Ns, Err) and (Ks.CommaText = '1,2,4') and (Ns[0] = 'Ana d.o.o.') and (Ns[2] = 'Veliki d.d.'),
+        'letter recipients: keys and names of those the filter keeps: ' + Ks.CommaText);
+      D.Filter := 'nema_stupca = 1';
+      Check(not LetterRecipients(Db, D, Ks, Ns, Err) and (Err <> '') and (Ks.Count = 0), 'letter recipients: a wrong filter is reported');
+    finally
+      Ks.Free;
+      Ns.Free;
+    end;
   finally
     D.Free;
     ActiveDb := nil;

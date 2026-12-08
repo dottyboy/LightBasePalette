@@ -387,6 +387,8 @@ type
     procedure SetValue(const AName, AValue: string); override;
     function EvalV(const AExpr: string): Variant; override;
     procedure DoAction(const AAction: string); override;
+    { naredbe koje forma ne zna sama (set, visible, ask, copyrows...) izvrsava zajednicki dio makro jezika }
+    procedure ScriptCommand(const AAction: string);
     procedure SetVisible(const AName: string; AValue: Boolean); override;
     procedure SetEnabled(const AName: string; AValue: Boolean); override;
     procedure SetCaption(const AName, AValue: string); override;
@@ -411,6 +413,24 @@ end;
 procedure TFormContext.DoAction(const AAction: string);
 begin
   Runner.DoAction(AAction);
+end;
+
+procedure TFormContext.ScriptCommand(const AAction: string);
+begin
+  inherited DoAction(AAction);
+end;
+
+{ naredbe makro jezika koje TaFormRunner.DoAction nema; bez ovoga bi ih forma presutno preskocila }
+function IsScriptOnlyVerb(const AVerb: string): Boolean;
+const
+  Verbs: array[0..17] of string = ('set', 'visible', 'enabled', 'caption', 'ask', 'input', 'beep', 'fetch', 'copyrows',
+    'run4gl', 'importtable', 'copyfile', 'mailto', 'backup', 'exporttable', 'compact', 'wait', 'openurl');
+var
+  I: Integer;
+begin
+  for I := 0 to High(Verbs) do
+    if AVerb = Verbs[I] then Exit(True);
+  Result := False;
 end;
 
 procedure TFormContext.SetVisible(const AName: string; AValue: Boolean);
@@ -4174,6 +4194,7 @@ begin
     Verb := LowerCase(A);
     Arg := '';
   end;
+  if IsScriptOnlyVerb(Verb) then begin TFormContext(FContext).ScriptCommand(A); Exit; end;
   if Verb = 'close' then begin Close; Exit; end;
   if (Verb = 'openform') and Assigned(OpenFormHook) and OpenFormHook(Arg) then Exit;
   if Verb = 'run' then

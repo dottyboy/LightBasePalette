@@ -1,5 +1,12 @@
 # Promjene
 
+## 0.1.0-alpha.4
+
+* **Popravljeno:** naredbe makro jezika `set`, `visible`, `enabled`, `caption`, `ask`, `input`, `copyrows`, `fetch`, `backup`, `exporttable`, `importtable`, `copyfile`, `mailto`, `openurl`, `compact`, `wait`, `beep` i `run4gl` pokrenute s forme (gumbom ili makroom) tiho su se preskakale.
+* **Popravljeno:** dugi ili oblikovani tekst u izvješću, prelomljen u više redaka, crtao se drugim fontom pa su se riječi preklapale.
+* Dopisi: kvačica *Pravi podaci* pokazuje gotove listove svakog primatelja, i prije spremanja; poglavlje o dopisima u priručniku prepisano.
+* Zapisnik testiranja: `tools/make_testbook.py` iz plana testiranja (`docs/TEST-PLAN.md`) izradi TyphAccess bazu s formom za bilježenje rezultata.
+
 ## 0.1.0-alpha.3
 
 * Dopisi se uređuju na A4 listu onako kako će izaći (WYSIWYG): oblikovanje teksta, polja kao nedjeljive pločice, tablica stavki u listu sa širinama stupaca koje se povlače mišem.

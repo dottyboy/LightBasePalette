@@ -137,6 +137,22 @@ type
     procedure EditFrame(Sender: TObject; AFooter: Boolean);
     procedure HeaderClick(Sender: TObject);
     procedure FooterClick(Sender: TObject);
+  public
+    { prikaz s pravim podacima: gotovi listovi jednog primatelja umjesto uredjivaca }
+    DataCheck: TCheckBox;
+    PrevBtn, NextBtn, HeadBtn, FootBtn: TButton;
+    WhoLabel: TLabel;
+    DataBox: TScrollBox;
+    DataPaint: TPaintBox;
+    DataRep: TaRenderedReport;
+    Keys, Names: TStringList;
+    Current: Integer;
+    destructor Destroy; override;
+    procedure DataToggle(Sender: TObject);
+    procedure PrevClick(Sender: TObject);
+    procedure NextClick(Sender: TObject);
+    procedure ShowRecipient;
+    procedure DataDraw(Sender: TObject);
     procedure SrcChange(Sender: TObject);
     procedure InsertChange(Sender: TObject);
     procedure FontChange(Sender: TObject);
@@ -151,6 +167,118 @@ type
     function Save: Boolean;
     procedure RefreshFields;
   end;
+
+const
+  SheetGap = 16;
+
+destructor TLetterDlg.Destroy;
+begin
+  DataRep.Free;
+  Keys.Free;
+  Names.Free;
+  inherited Destroy;
+end;
+
+procedure TLetterDlg.DataToggle(Sender: TObject);
+var
+  D: TaLetterDef;
+  Err: string;
+  Live: Boolean;
+begin
+  Live := DataCheck.Checked;
+  if Live then
+  begin
+    D := ToDef;
+    try
+      Db.ClearParams;
+      if not LetterRecipients(Db, D, Keys, Names, Err) then ShowMessage(Tr('The letter cannot be composed: ') + Err)
+      else if Keys.Count = 0 then ShowMessage(Tr('There is no letter to print (no recipient satisfies the filter).'));
+    finally
+      D.Free;
+    end;
+    if Keys.Count = 0 then
+    begin
+      DataCheck.Checked := False;
+      Exit;
+    end;
+    if Current >= Keys.Count then Current := 0;
+  end;
+  Body.Visible := not Live;
+  DataBox.Visible := Live;
+  InsBox.Enabled := not Live;
+  HeadBtn.Enabled := not Live;
+  FootBtn.Enabled := not Live;
+  PrevBtn.Visible := Live;
+  NextBtn.Visible := Live;
+  WhoLabel.Visible := Live;
+  if Live then ShowRecipient;
+end;
+
+{ listovi trenutnog primatelja od onoga sto je upravo upisano (ne treba spremati) }
+procedure TLetterDlg.ShowRecipient;
+var
+  D: TaLetterDef;
+  Err: string;
+  N: Integer;
+begin
+  FreeAndNil(DataRep);
+  D := ToDef;
+  try
+    Db.ClearParams;
+    DataRep := RenderLetters(Db, D, Err, Keys[Current]);
+  finally
+    D.Free;
+  end;
+  if DataRep = nil then N := 0 else N := DataRep.PageCount;
+  if DataRep = nil then WhoLabel.Caption := Err
+  else WhoLabel.Caption := Format('%d/%d  %s  (%s %d)', [Current + 1, Keys.Count, Names[Current], Tr('pages'), N]);
+  DataBox.VertScrollBar.Position := 0;
+  DataPaint.SetBounds(0, 0, DefPageW + 2 * SheetGap, N * (DefPageH + SheetGap) + SheetGap);
+  PrevBtn.Enabled := Current > 0;
+  NextBtn.Enabled := Current < Keys.Count - 1;
+  DataPaint.Invalidate;
+end;
+
+procedure TLetterDlg.PrevClick(Sender: TObject);
+begin
+  if Current > 0 then
+  begin
+    Dec(Current);
+    ShowRecipient;
+  end;
+end;
+
+procedure TLetterDlg.NextClick(Sender: TObject);
+begin
+  if Current < Keys.Count - 1 then
+  begin
+    Inc(Current);
+    ShowRecipient;
+  end;
+end;
+
+procedure TLetterDlg.DataDraw(Sender: TObject);
+var
+  I, X, Y: Integer;
+  C: TCanvas;
+begin
+  C := DataPaint.Canvas;
+  C.Brush.Style := bsSolid;
+  C.Brush.Color := TColor($00E8E4E0);
+  C.FillRect(0, 0, DataPaint.Width, DataPaint.Height);
+  if DataRep = nil then Exit;
+  X := SheetGap;
+  for I := 0 to DataRep.PageCount - 1 do
+  begin
+    Y := SheetGap + I * (DefPageH + SheetGap);
+    C.Brush.Style := bsSolid;
+    C.Brush.Color := clWhite;
+    C.Pen.Style := psSolid;
+    C.Pen.Color := TColor($00C8C8C8);
+    C.Rectangle(X, Y, X + DefPageW, Y + DefPageH);
+    PaintPage(C, DataRep.Page(I), 1.0, X, Y);
+  end;
+end;
 
 function TLetterDlg.ToDef: TaLetterDef;
 begin
@@ -596,16 +724,31 @@ begin
     D.InsBox := TComboBox.Create(D.Form);
     D.InsBox.Parent := Row;
     D.InsBox.Style := csDropDownList;
-    D.InsBox.SetBounds(8, 5, 280, 26);
+    D.InsBox.SetBounds(8, 5, 190, 26);
     D.InsBox.OnChange := @D.InsertChange;
-    with TButton.Create(D.Form) do
-    begin
-      Parent := Row; Caption := Tr('Header…'); SetBounds(298, 4, 120, 28); OnClick := @D.HeaderClick;
-    end;
-    with TButton.Create(D.Form) do
-    begin
-      Parent := Row; Caption := Tr('Footer…'); SetBounds(424, 4, 120, 28); OnClick := @D.FooterClick;
-    end;
+    D.HeadBtn := TButton.Create(D.Form);
+    D.HeadBtn.Parent := Row; D.HeadBtn.Caption := Tr('Header…'); D.HeadBtn.SetBounds(206, 4, 106, 28); D.HeadBtn.OnClick := @D.HeaderClick;
+    D.FootBtn := TButton.Create(D.Form);
+    D.FootBtn.Parent := Row; D.FootBtn.Caption := Tr('Footer…'); D.FootBtn.SetBounds(316, 4, 106, 28); D.FootBtn.OnClick := @D.FooterClick;
+    D.Keys := TStringList.Create;
+    D.Names := TStringList.Create;
+    D.DataCheck := TCheckBox.Create(D.Form);
+    D.DataCheck.Parent := Row; D.DataCheck.Caption := Tr('Real data'); D.DataCheck.SetBounds(434, 7, 124, 24);
+    D.DataCheck.OnChange := @D.DataToggle;
+    D.PrevBtn := TButton.Create(D.Form);
+    D.PrevBtn.Parent := Row; D.PrevBtn.Caption := '<'; D.PrevBtn.SetBounds(562, 4, 30, 28); D.PrevBtn.OnClick := @D.PrevClick; D.PrevBtn.Visible := False;
+    D.NextBtn := TButton.Create(D.Form);
+    D.NextBtn.Parent := Row; D.NextBtn.Caption := '>'; D.NextBtn.SetBounds(596, 4, 30, 28); D.NextBtn.OnClick := @D.NextClick; D.NextBtn.Visible := False;
+    D.WhoLabel := TLabel.Create(D.Form);
+    D.WhoLabel.Parent := Row; D.WhoLabel.SetBounds(634, 10, 400, 18); D.WhoLabel.Visible := False;
+    D.DataBox := TScrollBox.Create(D.Form);
+    D.DataBox.Parent := Main;
+    D.DataBox.Align := alClient;
+    D.DataBox.Visible := False;
+    D.DataBox.VertScrollBar.Increment := 60;
+    D.DataPaint := TPaintBox.Create(D.Form);
+    D.DataPaint.Parent := D.DataBox;
+    D.DataPaint.OnPaint := @D.DataDraw;
     D.Body := TaOwnRichEdit.Create(D.Form);
     D.Body.Parent := Main;
     D.Body.Align := alClient;

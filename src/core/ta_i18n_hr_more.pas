@@ -162,5 +162,6 @@ initialization
   RegisterTranslations('hr', ['Header…', 'Zaglavlje…', 'Footer…', 'Podnožje…', 'Header (repeats on every page)', 'Zaglavlje (ponavlja se na svakom listu)',
     'Footer (repeats on every page)', 'Podnožje (ponavlja se na svakom listu)', 'The picture is too big (at most 1.5 MB).', 'Slika je prevelika (najviše 1,5 MB).',
     'The file is not a picture.', 'Datoteka nije slika.', 'picture saved', 'spremljena', 'no picture', 'nema je', 'Signature', 'Potpis', 'Choose…', 'Odaberi…']);
+  RegisterTranslations('hr', ['Real data', 'Pravi podaci', 'pages', 'listova']);
 
 end.

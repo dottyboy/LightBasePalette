@@ -57,6 +57,8 @@ function LetterBodyToHtml(const ABody: string): string;
 function LetterTablePreview(ADb: TAppDb; ADef: TaLetterDef; AMaxRows: Integer; out ATable: TRtTable; out AErr: string): Boolean;
 { popis stupaca s novim udjelima (peti dio retka). Prazan popis nastaje iz naslova tablice (to su nazivi polja upita). }
 function LetterColumnsWithWeights(const AColumns: string; const ATitles: array of string; const AWeights: array of Double): string;
+{ primatelji dopisa: kljuc (prvo polje, kao AKey u RenderLetters) i naziv za prikaz, redom ispisa }
+function LetterRecipients(ADb: TAppDb; ADef: TaLetterDef; AKeys, ANames: TStrings; out AErr: string): Boolean;
 { slike dopisa ('logo', 'potpis') cuvaju se uz podatke o tvrtki; '' = nema }
 function LetterPictureBytes(ADb: TAppDb; const AName: string): string;
 function LetterSetPicture(ADb: TAppDb; const AName, AFile: string; out AErr: string): Boolean;
@@ -74,6 +76,48 @@ uses
 
 const
   Margin = LetterMargin;
+
+function LetterRecipients(ADb: TAppDb; ADef: TaLetterDef; AKeys, ANames: TStrings; out AErr: string): Boolean;
+const
+  Known: array[0..4] of string = ('naziv', 'ime', 'name', 'companyname', 'title');
+var
+  Q: TZQuery;
+  Sql: string;
+  I, NameCol: Integer;
+begin
+  Result := False;
+  AErr := '';
+  AKeys.Clear;
+  ANames.Clear;
+  if Trim(ADef.Source) = '' then begin AErr := 'Nije zadan izvor primatelja.'; Exit; end;
+  Sql := 'SELECT * FROM ' + ADb.SourceFrom(Trim(ADef.Source));
+  if Trim(ADef.Filter) <> '' then Sql := Sql + ' WHERE ' + ADef.Filter;
+  try
+    Q := ADb.NewQuery(Sql);
+    try
+      Q.Open;
+      { poznat naziv polja, inace prvo tekstualno polje iza kljuca }
+      NameCol := -1;
+      for I := High(Known) downto 0 do
+        if Q.FindField(Known[I]) <> nil then NameCol := Q.FindField(Known[I]).Index;
+      if NameCol < 0 then
+        for I := Q.FieldCount - 1 downto 1 do
+          if Q.Fields[I].DataType in [ftString, ftWideString, ftMemo, ftWideMemo, ftFixedChar, ftFixedWideChar] then NameCol := I;
+      if NameCol < 0 then NameCol := 0;
+      while not Q.EOF do
+      begin
+        AKeys.Add(Q.Fields[0].AsString);
+        ANames.Add(Q.Fields[NameCol].AsString);
+        Q.Next;
+      end;
+    finally
+      Q.Free;
+    end;
+    Result := True;
+  except
+    on E: Exception do AErr := E.Message;
+  end;
+end;
 
 function LetterPictureBytes(ADb: TAppDb; const AName: string): string;
 var

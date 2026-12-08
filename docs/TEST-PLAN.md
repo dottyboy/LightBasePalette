@@ -1,10 +1,12 @@
 # TyphAccess: plan ručnog testiranja
 
-Automatski testovi (`tests/smoke.pas`, ~1200 provjera) pokrivaju jezgru, izraze, izvješća, formu bez zaslona i dokumentaciju. **Ne pokrivaju:** izgled, povlačenje mišem,
+Automatski testovi (`tests/smoke.pas`, ~3290 provjera) pokrivaju jezgru, izraze, izvješća, formu bez zaslona i dokumentaciju. **Ne pokrivaju:** izgled, povlačenje mišem,
 tipkovnicu i fokus, dijaloge, stvarni ispis i PDF u pregledniku, dojam brzine. Ovaj plan pokriva upravo to. Redoslijed je po važnosti.
 
 **Oznake:** `P1` mora raditi prije izdanja, `P2` važno, `P3` kozmetika. Uz svaki korak je očekivani rezultat; ako nije ispunjen, upiši u tablicu grešaka (kraj dokumenta).
-Procjena: P1 oko 3 sata, P2 oko 4 sata, P3 oko 1 sat.
+Procjena: P1 oko 5 sati, P2 oko 5 sati, P3 oko 1 sat. Radi u više navrata.
+
+Umjesto kvačica u ovoj datoteci može se voditi **zapisnik testiranja** u samom TyphAccessu: `python3 tools/make_testbook.py zapisnik.db` izradi bazu s formom (gumbi *Radi*, *Ne radi*, *Preskoči*, napomene, izvješće *Za popraviti*). Ponovno pokretanje na istoj bazi osvježi korake i čuva oznake.
 
 ## 0. Priprema
 
@@ -18,7 +20,7 @@ Procjena: P1 oko 3 sata, P2 oko 4 sata, P3 oko 1 sat.
 
 ## 1. Dimni test (P1, 15 min): pokreće li se i radi li osnova
 
-- [ ] Program se pokreće, glavni prozor se crta, izbornici: Baza, Tablica, Forma, Upit, Izvješće, Skripta, Aplikacija, Pomoć.
+- [ ] Program se pokreće, glavni prozor se crta, izbornici: Baza, Tablica, Forma, Upit, Izvješće, Dopis, Skripta, Aplikacija, Pomoć.
 - [ ] *Baza → Nova…* izradi `test.db`; popisi Tablice/Forme/Upiti/Izvješća/Moduli/Makroi su prazni.
 - [ ] *Tablica → Nova tablica…*, dvije tablice s različitim tipovima (tekst, cijeli broj, decimalni, datum, da/ne).
 - [ ] Datasheet: upiši 5 redaka, spremi, zatvori i ponovo otvori program: podaci su tu.
@@ -41,6 +43,8 @@ Slijedi `docs/manual/01-tutorial.md` doslovno, kao novi korisnik. **Svaki korak 
 - [ ] *Sigurnosna kopija* → datoteka se može otvoriti kao baza. *Provjeri i sažmi* javlja veličinu prije i poslije.
 - [ ] *Dokumentacija baze (HTML)* otvara se u pregledniku, sadrži sve tablice.
 - [ ] *Relacije*: prikaz veza, dodavanje/brisanje veze, strani ključevi se poštuju pri unosu.
+- [ ] *Nova: aplikacija iz opisa*: `examples/aplikacije/mali-obrt.opis` izradi aplikaciju; namjerna pogreška u opisu javlja broj retka.
+- [ ] *Nova: uvoz iz Accessa*: tablice, veze i upiti stignu; uz bazu nastanu `.opis` i `.uvoz.txt` (treba `mdbtools`).
 
 ### 3.2 Tablice i svojstva polja (P1)
 - [ ] Dodaj, preimenuj, obriši polje; brisanje polja traži potvrdu i javlja posljedice za forme/izvješća.
@@ -141,8 +145,20 @@ Poslovni predložak *Dokument sa stavkama* ili ručno: račun + podforma stavki.
 - [ ] Forma: povuci hvatišta uz desni rub, donji rub i kut; veličina u poljima iznad se prati; Poništi vraća prije povlačenja.
 - [ ] `Anchors` (gumb …): *Rasteži vodoravno* na tekstualnom polju i *Dolje desno* na gumbu; pokreni formu i povuci rub prozora: polje se rasteže, gumb prati kut.
 - [ ] Forma s `Resizable=False`: prozor je fiksan, bez gumba za povećanje. `CanMinimize=False`, `CanMaximize=False`, `StartMaximized=True`: ponaša se kako piše.
-- [ ] Aplikacija → Izgled: moderno svijetlo / sustavni; izbor ostaje nakon ponovnog pokretanja; provjeri čitljivost u mrežama, formama, dizajnerima i dijalozima (javi dijelove koji ne izgledaju dobro). Tamne teme još nema u izborniku.
+- [ ] Aplikacija → Izgled: svijetlo / tamno / sustavno, boja i oblik; izbor ostaje nakon ponovnog pokretanja; provjeri čitljivost u mrežama, formama, dizajnerima i dijalozima (javi dijelove koji ne izgledaju dobro).
 - [ ] Gumbi *…* uz datume i mali gumbi (Novi red, Briši red) ne režu natpis.
+
+### 4.10 Generirane forme i Northwind (P1)
+- [ ] *Nova: primjer Northwind*: nijedna forma nije prazna i kontrole se ne preklapaju.
+- [ ] Customers: ispod podataka kupca je **popis** njegovih narudžbi (ne cijela forma), s nazivom prijevoznika i datumima `dd.mm.gggg`.
+- [ ] Orders: u stavkama je naziv proizvoda; odabir drugog proizvoda puni cijenu; broj stavki i *Order total* prate izmjene.
+- [ ] Forme s dva stupca (Products, Employees) stanu u prozor s otvorenim bočnim izbornikom.
+- [ ] *Čarobnjak forme* na svojoj tablici (jedan i dva stupca): sva polja, natpisi uredni.
+
+### 4.11 Ploča, nadzor i tjedni raspored (P2): `examples/aplikacije/procesi.opis`
+- [ ] Izradi aplikaciju iz opisa; ploča (kanban): povlačenje kartice u drugi stupac mijenja podatak i nakon ponovnog otvaranja.
+- [ ] Nadzorna ploča: kartice, grafovi, prekidači, alarmi; osvježava se sama.
+- [ ] Tjedni raspored: povlačenjem napravi, pomakni i produlji traku; promjena ostaje spremljena.
 
 ## 5. Upiti
 
@@ -178,20 +194,28 @@ Poslovni predložak *Dokument sa stavkama* ili ručno: račun + podforma stavki.
 - [ ] HTML izvoz otvara se u pregledniku.
 - [ ] Barkod/QR na izvješću skenira se mobitelom; HUB-3 uplatnica (P2).
 
-### 6.4 Dopisi (P1: nova značajka)
-- [ ] Kartica **Dopisi** i izbornik **Dopis** postoje; *Novi dopis…* otvara uređivač s predloškom teksta.
-- [ ] Primjer *mali obrt*: dopis **Opomena** → *Pregled*: dvije firme, svaka na svojoj stranici; tablica sa zaglavljem, zbrojem; hrvatski zarez i datumi `dd.mm.gggg`.
-- [ ] Uređivač: promijeni tekst/stupce/filter, **Pregled** prikazuje izmjene; **Spremi** čuva; umetanje polja iz padajućeg popisa ubacuje `[polje]` na mjesto kursora.
-- [ ] **Word…**: otvori `.docx` u Wordu i LibreOfficeu: tekst, poravnanje, podebljano, tablica, ukupno, nova stranica po primatelju; uredi u Wordu.
-- [ ] **PDF…** i HTML izgledaju kao pregled; dug dopis (puno stavki) prelazi na iduću stranicu s ponovljenim zaglavljem tablice.
-- [ ] Filter koji ne vraća nikoga: poruka „Nema dopisa za ispis”; pogrešan SQL stavki: razumljiva poruka, ne pad.
-- [ ] Makro `exportletter: Opomena > /putanja/opomene.docx` i gumb *Opomene u Word*; `openletter: Opomena@2` pokazuje samo firmu s ključem 2.
-- [ ] Brisanje dopisa traži potvrdu; dopis ostaje nakon *Baza → Sigurnosna kopija*.
+### 6.4 Dopisi (P1: nov uređivač)
+Najlakše na dopisu *Opomena*: tablice `partneri` i `racuni`, logo i potpis u *Podacima o tvrtki*.
+- [ ] Tipkanje: č ć ž š đ, AltGr znakovi (€ @ [ ] { } \ |), Backspace, Delete, Home, End, Ctrl+strelice.
+- [ ] Označavanje mišem i tipkama, dvoklik na riječ, Ctrl+C / X / V / A; Enter dijeli, Backspace spaja odlomke.
+- [ ] Oblikovanje: podebljano, kurziv, podcrtano, boja, veličina, poravnanje, natuknice, brisanje oblikovanja; Ctrl+Z i Ctrl+Y.
+- [ ] Polja: s popisa i utipkano `[grad]` postaju pločice; brišu se cijela; `{izraz}` u ispisu daje rezultat.
+- [ ] Tablica u listu: povlačenje širina stupaca; promjena naslova ili SQL-a lijevo osvježi tablicu; pogrešan SQL ne ruši.
+- [ ] Logo i potpis: odabir svoje slike (*Aplikacija → Poslovanje → Podaci o tvrtki*), povlačenje veličine, poravnanje.
+- [ ] Zaglavlje i podnožje: dvoklik i gumbi, `[stranica]` / `[stranica_ukupno]`, *Odustani* ne mijenja ništa.
+- [ ] *Pravi podaci*: listanje primatelja, dopis na dva lista s ponovljenim zaglavljem tablice, povratak na uređivanje.
+- [ ] *Spremi*, zatvori, otvori: tekst, širine i veličine slika su ostali.
+- [ ] *Pregled*, *PDF…*, HTML i ispis na pisač izgledaju kao list.
+- [ ] *Word…*: otvori u Writeru/Wordu; tekst, tablica i slike su tu i mogu se uređivati.
+- [ ] *Dopis → Novi dopis…* od nule: primatelji, SQL stavki, tablica, logo, potpis.
+- [ ] Stari dopis (primjer *mali obrt*, Opomena): u uređivaču se otvara oblikovan; ako ga ne spremiš, ostaje kakav je bio.
+- [ ] Filter koji ne vraća nikoga daje poruku; brisanje dopisa traži potvrdu.
+- [ ] Makro `exportletter: Opomena > /putanja/opomene.docx`; `openletter: Opomena@2` pokazuje samo primatelja s ključem 2.
 
 ### 6.5 Ponude i ugovori (P1: nova značajka)
 - [ ] Blok **copyrows** (Baza): složi makro koji iz jedne tablice kopira retke u drugu s izračunatim poljima; nakon njega `[novi]` i `[kopirano]` u poruci. *Napravi dodatnu ponudu* sada radi preko njega.
 - [ ] Ugovori: upiši stvarne troškove u podformu; **Provjeri prekoračenje**: ispod cijene = poruka da je unutar cijene; iznad cijene a unutar dopuštenog % = bez upozorenja; iznad granice = UPOZORENJE s iznosima. Obje podforme imaju naslove.
-- [ ] *Aplikacija → Poslovni predlošci → Ponude i ugovori* (s primjerom) izrađuje tablice, forme *Ponude poslova* i *Ugovori*, makroe, dopise *Ugovor* i *Aneks ugovora*.
+- [ ] *Aplikacija → Poslovanje → Poslovni predlošci → Ponude i ugovori* (s primjerom) izrađuje tablice, forme *Ponude poslova* i *Ugovori*, makroe, dopise *Ugovor* i *Aneks ugovora*.
 - [ ] *Ponude poslova*: nova ponuda s dvije faze, uslugama i materijalom: iznos stavke se računa iz količine i cijene (i obrnuto); ispod su točni zbrojevi usluga, materijala, ukupno i avans.
 - [ ] **Napravi ugovor** na prihvaćenoj ponudi: nastaje ugovor s cijenom, avansom, rokovima; faze se zbrajaju u cijenu; drugi pokušaj javlja da ugovor već postoji.
 - [ ] **Napravi dodatnu ponudu** pa upiši stavke i **Napravi aneks** (na dodatnoj ponudi); aneks se vidi na formi *Ugovori* s vezom na ugovor.
@@ -246,7 +270,7 @@ Poslovni predložak *Dokument sa stavkama* ili ručno: račun + podforma stavki.
 - [ ] **Revizijski trag** (P2): uključi na tablici, promijeni polje, pregled pokazuje korisnika, staro i novo; filter po tablici/korisniku.
 - [ ] **Planer zadataka** (P2): zadatak sigurnosne kopije i izvoza; `--run-tasks` iz terminala/`cron` izvrši samo zadatke na redu.
 - [ ] **Postavke i izvoz aplikacije** (P2): paket (baza + program + skripta za pokretanje) radi na drugom računalu bez razvojnih alata.
-- [ ] **Podaci o tvrtki** (P2).
+- [ ] **Podaci o tvrtki** s logotipom i potpisom: odabir, *Briši*, *Odustani* ne mijenja ništa (P2).
 
 ## 9. Katalog (P3)
 - [ ] Svih 42 domene izrade bazu bez greške; veze i opisi polja prisutni.
