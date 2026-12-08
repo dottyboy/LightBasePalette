@@ -319,7 +319,7 @@ end;
 function BuildFormEx(ADb: TAppDb; const AOpt: TaFormOptions): TaFormDef;
 var
   All: TaSourceFields;
-  Fks, Parts: TStringList;
+  Fks, Parts, Names: TStringList;
   I, Idx, W, H, Y, X, X0, ColW, ColX, LabelW, MaxRight, RowH, Col, K, Fk, J: Integer;
   Lbl, Ctl: TaControlDef;
   Kind, RowSrc, Capt: string;
@@ -338,7 +338,7 @@ begin
         Result.ViewMode := 'datasheet';
         { sirina prema broju stupaca (oko 110 px po stupcu, najvise 1100) }
         Result.Width := 640;
-        if AOpt.Fields <> nil then K := AOpt.Fields.Count else K := Length(SourceFieldList(ADb, AOpt.Source));
+        if (AOpt.Fields <> nil) and (AOpt.Fields.Count > 0) then K := AOpt.Fields.Count else K := Length(SourceFieldList(ADb, AOpt.Source));
         if K * 110 + 40 > Result.Width then Result.Width := K * 110 + 40;
         if Result.Width > 1100 then Result.Width := 1100;
         Result.Height := 360;
@@ -353,17 +353,23 @@ begin
   Parts.Delimiter := '|';
   Parts.StrictDelimiter := True;
   Two := AOpt.Layout = flTwoColumns;
+  Names := TStringList.Create;
   try
+    { no field list means every field of the source }
+    if (AOpt.Fields <> nil) and (AOpt.Fields.Count > 0) then Names.Assign(AOpt.Fields)
+    else
+      for I := 0 to High(All) do Names.Add(All[I].Name);
     { label column width from the longest caption }
     LabelW := 90;
-    for I := 0 to AOpt.Fields.Count - 1 do
+    for I := 0 to Names.Count - 1 do
     begin
-      Idx := FindField(All, AOpt.Fields[I]);
-      if Idx >= 0 then Capt := CaptionOf(All[Idx]) else Capt := PrettyName(AOpt.Fields[I]);
+      Idx := FindField(All, Names[I]);
+      if Idx >= 0 then Capt := CaptionOf(All[Idx]) else Capt := PrettyName(Names[I]);
       if Length(Capt) * 7 + 16 > LabelW then LabelW := Length(Capt) * 7 + 16;
     end;
     if LabelW > 220 then LabelW := 220;
-    ColW := LabelW + 8 + 270;
+    { two columns are kept narrow enough for an ordinary window with the side menu open }
+    if Two then ColW := LabelW + 8 + 240 else ColW := LabelW + 8 + 270;
     MaxRight := 0;
     Y := 14;
     if AOpt.Title <> '' then
@@ -385,11 +391,11 @@ begin
     end;
     Col := 0;
     RowH := 0;
-    for I := 0 to AOpt.Fields.Count - 1 do
+    for I := 0 to Names.Count - 1 do
     begin
       Idx := -1;
       for J := 0 to High(All) do
-        if SameText(All[J].Name, AOpt.Fields[I]) then Idx := J;
+        if SameText(All[J].Name, Names[I]) then Idx := J;
       if Idx < 0 then Continue;
       Kind := 'TextBox';
       H := 24;
@@ -421,6 +427,7 @@ begin
       if Two and not Span then X0 := 16 + Col * (ColW + 24) else X0 := 16;
       if Two and Span then W := 2 * ColW + 24 - LabelW - 8;
       if (not Two) and (W > 260) then W := 260;
+      if Two and (W > 230) then W := 230;
       if (not Two) and Span then W := 340;
       Lbl := TaControlDef.Create;
       Lbl.Kind := 'Label';
@@ -492,6 +499,7 @@ begin
     if Result.Height < 120 then Result.Height := 120;
     Pn := nil;
   finally
+    Names.Free;
     Parts.Free;
     Fks.Free;
   end;

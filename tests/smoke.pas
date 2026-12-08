@@ -111,7 +111,7 @@ var
   NwDb: TAppDb;
   NwLog, NwForms: TStringList;
   NwBad, NwTxt: string;
-  NwI: Integer;
+  NwI, NwJ, NwK: Integer;
   NwD: TaFormDef;
   NwTot: Double;
   RdDz: TaReportDesigner;
@@ -16900,7 +16900,7 @@ begin
   R.Free;
   Flds.CommaText := 'datum,iznos,aktivno';
   D := BuildFormDef(Db, 'uplata', 'WizForma2', Flds, True);
-  Check((D[1].Kind = 'TextBox') and (D[5].Kind = 'CheckBox') and (D.Width > 640), 'form wizard: typed controls, two columns');
+  Check((D[1].Kind = 'TextBox') and (D[5].Kind = 'CheckBox') and (D[3].Top = D[1].Top) and (D[3].Left > D[1].Left + D[1].Width), 'form wizard: typed controls, two columns');
   D.Free;
   Flds.CommaText := 'kupac,iznos';
   RD := BuildReportDef(Db, 'rac_kup', 'WizIzv', 'Računi', Flds, 'kupac', 'iznos', False, True);
@@ -17521,6 +17521,11 @@ begin
   D := BuildFormEx(Db, FO);
   Check((D.ViewMode = 'datasheet') and (D.Count = 0), 'datasheet layout has no controls');
   D.Free;
+  FO.Layout := flOneColumn; FO.Fields := nil;
+  D := BuildFormEx(Db, FO);
+  Check((D.IndexOfName('lblid_1') >= 0) and (D.IndexOfName('lbltekst_1') >= 0), 'no field list means every field');
+  D.Free;
+  FO.Fields := Flds;
   FO.Layout := flSplit;
   D := BuildFormEx(Db, FO);
   Check((D.ViewMode = 'split') and (D.Count > 3), 'split layout keeps the controls');
@@ -19059,6 +19064,42 @@ begin
         end;
       end;
       Check((NwBad = '') and (NwForms.Count >= 10), 'northwind: every form opens (' + IntToStr(NwForms.Count) + ') ' + NwBad);
+      { every form on a table shows its fields, no two controls lie on each other, captions read well }
+      NwBad := '';
+      for NwI := 0 to NwForms.Count - 1 do
+      begin
+        NwD := TaFormDef.Create;
+        NwD.FromJson(NwDb.LoadObject('_sys_forms', NwForms[NwI]));
+        if (NwD.RecordSource <> '') and (NwD.ViewMode <> 'datasheet') then
+        begin
+          NwK := 0;
+          for NwJ := 0 to NwD.Count - 1 do
+            if (NwD[NwJ].ControlSource <> '') and (NwD[NwJ].ControlSource[1] <> '=') then Inc(NwK);
+          if NwK = 0 then NwBad := NwBad + NwForms[NwI] + ': no fields; ';
+        end;
+        for NwJ := 0 to NwD.Count - 1 do
+        begin
+          if Pos(' iD', NwD[NwJ].Caption) > 0 then NwBad := NwBad + NwForms[NwI] + ': ' + NwD[NwJ].Caption + '; ';
+          for NwK := NwJ + 1 to NwD.Count - 1 do
+            if (NwD[NwJ].Left < NwD[NwK].Left + NwD[NwK].Width) and (NwD[NwK].Left < NwD[NwJ].Left + NwD[NwJ].Width) and
+               (NwD[NwJ].Top < NwD[NwK].Top + NwD[NwK].Height) and (NwD[NwK].Top < NwD[NwJ].Top + NwD[NwJ].Height) then
+              NwBad := NwBad + NwForms[NwI] + ': ' + NwD[NwJ].Name + ' over ' + NwD[NwK].Name + '; ';
+        end;
+        NwD.Free;
+      end;
+      Check(NwBad = '', 'northwind: forms have fields, no overlaps ' + Copy(NwBad, 1, 300));
+      { subforms over a plain query: a list (not an embedded form) with names and captions of the table }
+      NwD := TaFormDef.Create;
+      NwD.FromJson(NwDb.LoadObject('_sys_forms', 'Customers')); NwD.Name := 'Customers';
+      R := TaFormRunner.CreateRunner(nil, NwDb, NwD);
+      for NwJ := 0 to NwD.Count - 1 do
+        if NwD[NwJ].Kind = 'Subform' then
+        begin
+          Check(R.SubRunner(NwD[NwJ].Name) = nil, 'northwind: customer orders are a list, not an embedded form');
+          Check((R.SubGrid(NwD[NwJ].Name) <> nil) and Assigned(R.SubGrid(NwD[NwJ].Name).DataSource.DataSet.FieldByName('OrderDate').OnGetText),
+            'northwind: dates in a subform over a plain query are formatted');
+        end;
+      R.Free;
       NwForms.Free;
       LcOld := DefaultFormatSettings;
       UseCroatianFormats;

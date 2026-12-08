@@ -948,6 +948,39 @@ begin
   G.Canvas.TextRect(Rect, Rect.Left + 3, Rect.Top, F.DisplayText, St);
 end;
 
+{ the table behind a query that only picks columns ("SELECT a, b FROM t"): such rows keep the
+  lookups and captions of the table. Anything else gives ''. }
+function PlainQueryTable(const ASql: string): string;
+var
+  S, Cols: string;
+  P, I: Integer;
+begin
+  Result := '';
+  S := Trim(StringReplace(StringReplace(StringReplace(ASql, #13, ' ', [rfReplaceAll]), #10, ' ', [rfReplaceAll]), #9, ' ', [rfReplaceAll]));
+  if (S <> '') and (S[Length(S)] = ';') then S := Trim(Copy(S, 1, Length(S) - 1));
+  if not SameText(Copy(S, 1, 7), 'SELECT ') then Exit;
+  P := Pos(' FROM ', UpperCase(S));
+  if P = 0 then Exit;
+  Cols := Copy(S, 8, P - 8);
+  if (Pos('(', Cols) > 0) or (Pos(' AS ', UpperCase(Cols)) > 0) or (Pos('DISTINCT ', UpperCase(Cols)) > 0) then Exit;
+  S := Trim(Copy(S, P + 6, MaxInt));
+  if (Length(S) > 2) and (S[1] in ['"', '`', '[']) and (S[Length(S)] in ['"', '`', ']']) then S := Copy(S, 2, Length(S) - 2);
+  for I := 1 to Length(S) do
+    if S[I] in [' ', ',', '(', ')', '"', '`', '[', ']'] then Exit;
+  Result := S;
+end;
+
+{ the table whose lookups, captions and formats the rows of a source follow; '' for other queries }
+function GridTableOf(ADb: TAppDb; const ASource: string): string;
+var
+  Sql: string;
+begin
+  Result := ASource;
+  if ASource = '' then Exit;
+  Sql := ADb.LoadObject('_sys_queries', ASource);
+  if Sql <> '' then Result := PlainQueryTable(Sql);
+end;
+
 { Grid columns for a table: foreign keys become drop-down lists of names, the link
   column is hidden, calculated columns are read-only, and AutoFill rules are armed. }
 procedure TaFormRunner.AttachGridExtras(AQuery: TZQuery; AView: TaGridView; const ATable, AHideField,
@@ -968,20 +1001,22 @@ var
   Dm: TaFieldMeta;
   K2: Integer;
   FmtDraw: TaGridFmtDraw;
+  Base: string;
 begin
   if (AQuery = nil) or not AQuery.Active or (AView = nil) then Exit;
   AHolder.Clear;
+  Base := GridTableOf(FDb, ATable);
   LookupFields := TStringList.Create;
   Dict := TFPObjectList.Create(True);
-  if (ATable <> '') and (FDb.LoadObject('_sys_queries', ATable) = '') then
+  if Base <> '' then
   begin
     Dict.Free;
-    Dict := FDb.LoadFieldMetas(ATable);
+    Dict := FDb.LoadFieldMetas(Base);
   end;
   try
-    if (ATable <> '') and (FDb.LoadObject('_sys_queries', ATable) = '') then
+    if Base <> '' then
     begin
-      Fks := FDb.ForeignKeys(ATable);
+      Fks := FDb.ForeignKeys(Base);
       Parts := TStringList.Create;
       Parts.Delimiter := '|';
       Parts.StrictDelimiter := True;
@@ -2121,9 +2156,9 @@ begin
     Info.Holder.Clear;
     AttachGridExtras(Info.Query, Info.View, Info.Def.RowSource, Info.Def.LinkChild, Info.Def.GetX('autofill'), Info.Def.GetX('calc'), Info.Holder, Info.Def.GetX('calcrules'));
     { show dates, currency and Yes/No the way the table's fields are formatted }
-    if FDb.LoadObject('_sys_queries', Info.Def.RowSource) = '' then
+    if GridTableOf(FDb, Info.Def.RowSource) <> '' then
     begin
-      Info.Formatter := TaDatasetFormatter.Create(Info.Query, FDb.LoadFieldMetas(Info.Def.RowSource));
+      Info.Formatter := TaDatasetFormatter.Create(Info.Query, FDb.LoadFieldMetas(GridTableOf(FDb, Info.Def.RowSource)));
       Info.Query.OnNewRecord := @Info.NewRecord;
     end;
   end;
@@ -2652,8 +2687,8 @@ begin
   AChild.AllowEdit := FDef.AllowEdits;
   AChild.ReadOnly := not FDef.AllowEdits;
   AttachGridExtras(SH.Query, SH.View, FSubChild, FSubLink, '', '', SH.Holder);
-  if FDb.LoadObject('_sys_queries', FSubChild) = '' then
-    SH.Formatter := TaDatasetFormatter.Create(SH.Query, FDb.LoadFieldMetas(FSubChild));
+  if GridTableOf(FDb, FSubChild) <> '' then
+    SH.Formatter := TaDatasetFormatter.Create(SH.Query, FDb.LoadFieldMetas(GridTableOf(FDb, FSubChild)));
   SH.Query.OnNewRecord := @SH.NewRecord;
   FSubSheets.AddObject(AKey, SH);
 end;
@@ -2800,8 +2835,8 @@ begin
   BindParams(FQuery);
   FreeAndNil(FFormatter);
   FQuery.Open;
-  if (FView <> nil) and (FDb.LoadObject('_sys_queries', FDef.RecordSource) = '') then
-    FFormatter := TaDatasetFormatter.Create(FQuery, FDb.LoadFieldMetas(FDef.RecordSource));
+  if (FView <> nil) and (GridTableOf(FDb, FDef.RecordSource) <> '') then
+    FFormatter := TaDatasetFormatter.Create(FQuery, FDb.LoadFieldMetas(GridTableOf(FDb, FDef.RecordSource)));
   if FGridSource <> nil then
   begin
     FGridSource.DataSet := FQuery;

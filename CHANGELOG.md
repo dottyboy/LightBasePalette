@@ -1,5 +1,12 @@
 # Promjene
 
+## 0.1.0-alpha.2
+
+* Čarobnjak za forme bez popisa polja uzima sva polja (prije je nastajala prazna forma).
+* Podforme i tablični prikazi nad jednostavnim upitom (samo izbor stupaca) zadržavaju nazive umjesto ključeva, natpise polja te formate datuma i iznosa.
+* Forme u dva stupca su uže i stanu u običan prozor s otvorenim bočnim izbornikom.
+* Primjer Northwind: popunjene prazne forme, popis narudžbi na formi kupca, uredni natpisi i ukupni iznos narudžbe.
+
 ## 0.1.0-alpha.1 (prvo izdanje)
 
 * Graditelj poslovnih aplikacija: tablice, forme, upiti, izvješća, izbornik, korisnici i prava; 4GL i PascalScript; baze SQLite, PostgreSQL, MariaDB.

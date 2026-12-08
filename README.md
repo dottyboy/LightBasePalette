@@ -2,7 +2,7 @@
 
 Repozitorij sadrži **TyphAccess** (graditelj poslovnih aplikacija nad bazom) i **paletu** vlastitih kontrola (LightPalette: paketi u `lazarus/`, izvor u `src/`).
 
-> **Status: alpha (0.1.0-alpha.1).** Radi i ispitan je (smoke testovi, usporedbe snimki, probe mosta s pravim MQTT brokerom i prevođenje ESPHome konfiguracija),
+> **Status: alpha (0.1.0-alpha.2).** Radi i ispitan je (smoke testovi, usporedbe snimki, probe mosta s pravim MQTT brokerom i prevođenje ESPHome konfiguracija),
 > ali nije prošao ručno ispitivanje cijelog sučelja ni rad u stvarnim pogonima. Izgrađen i isproban samo na **Linuxu (Qt6)**; Windows, macOS i GTK3 nisu ispitani.
 > Datoteke baze i oblik definicija mogu se mijenjati bez najave. **Ne koristi za jedinu kopiju važnih podataka**; radi sigurnosne kopije (Aplikacija → Planer zadataka).
 > Fiskalizacija nije dio ovog izdanja.

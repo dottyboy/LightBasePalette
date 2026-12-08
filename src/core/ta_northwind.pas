@@ -156,17 +156,21 @@ end;
 function CamelCaption(const AName: string): string;
 var
   I: Integer;
+  Base: string;
+  IsKey: Boolean;
 begin
+  { a trailing "ID" stays one word: "OrderID" is "Order ID" }
+  IsKey := (Length(AName) > 2) and (Copy(AName, Length(AName) - 1, 2) = 'ID');
+  if IsKey then Base := Copy(AName, 1, Length(AName) - 2) else Base := AName;
   Result := '';
-  for I := 1 to Length(AName) do
+  for I := 1 to Length(Base) do
   begin
-    if (I > 1) and (AName[I] in ['A'..'Z']) and not (AName[I - 1] in ['A'..'Z']) then
-      Result := Result + ' ' + LowerCase(AName[I])
+    if (I > 1) and (Base[I] in ['A'..'Z']) and not (Base[I - 1] in ['A'..'Z']) then
+      Result := Result + ' ' + LowerCase(Base[I])
     else
-      Result := Result + AName[I];
+      Result := Result + Base[I];
   end;
-  if (Length(Result) > 2) and (Copy(Result, Length(Result) - 1, 2) = 'ID') then
-    Result := Copy(Result, 1, Length(Result) - 2) + ' ID';
+  if IsKey then Result := Result + ' ID';
 end;
 
 procedure CaptionAll(ADb: TAppDb);
@@ -186,6 +190,9 @@ begin
         begin
           M := TaFieldMeta(Ms[J]);
           M.Caption := CamelCaption(M.FieldName);
+          { grid columns that show a name instead of the key need more room }
+          if SameText(T[I], 'OrderDetails') and SameText(M.FieldName, 'ProductID') then M.ColWidth := 230;
+          if SameText(T[I], 'Orders') and SameText(M.FieldName, 'ShipVia') then M.ColWidth := 140;
           ADb.SaveFieldMeta(M);
         end;
       finally
@@ -387,6 +394,7 @@ var
   I: Integer;
   C: TaControlDef;
   Doc: TaFormDef;
+  TotalTop, Right: Integer;
 
   procedure Simple(const ATable, AName, ATitle: string; ALayout: TaFormLayout);
   begin
@@ -415,7 +423,13 @@ begin
   try
     Subs.Add('Orders');
     Fo.Source := 'Customers'; Fo.Name := 'Customers'; Fo.Title := 'Customers'; Fo.Fields := Fl; Fo.Layout := flTwoColumns; Fo.SubTables := Subs;
-    SaveForm(ADb, ALog, BuildFormEx(ADb, Fo));
+    Def := BuildFormEx(ADb, Fo);
+    { the orders of a customer are a plain list; the name "Orders" alone would embed the whole order form }
+    SaveQuery(ADb, ALog, 'Customer Orders',
+      'SELECT OrderID, OrderDate, RequiredDate, ShippedDate, ShipVia, Freight, CustomerID FROM Orders');
+    for I := 0 to Def.Count - 1 do
+      if Def[I].Kind = 'Subform' then Def[I].RowSource := 'Customer Orders';
+    SaveForm(ADb, ALog, Def);
   finally
     Fl.Free;
     Subs.Free;
@@ -436,22 +450,36 @@ begin
     else
     begin
       Doc := Mr.MasterForm;
+      TotalTop := Doc.Height - 40;
+      Right := Doc.Width - 16;
+      for I := 0 to Doc.Count - 1 do
+      begin
+        { the total goes on the same row as the item count, flush with the subform }
+        if Copy(Doc[I].Name, 1, 8) = 'calcBroj' then TotalTop := Doc[I].Top;
+        if Doc[I].Kind = 'Subform' then Right := Doc[I].Left + Doc[I].Width;
+      end;
       for I := 0 to Doc.Count - 1 do
         if Doc[I].Kind = 'Subform' then
         begin
           Doc[I].SetX('calc', 'Extended=[UnitPrice] * [Quantity] * (1 - [Discount])');
           Doc[I].SetX('autofill', 'ProductID>Products.ProductID:UnitPrice=UnitPrice');
-        end;
+        end
+        { the sample data is English, so are its captions }
+        else if Copy(Doc[I].Name, 1, 7) = 'lblBroj' then Doc[I].Caption := 'Item count:'
+        else if Copy(Doc[I].Name, 1, 10) = 'lblDetalji' then Doc[I].Caption := 'Order details';
       C := TaControlDef.Create;
       C.Kind := 'Label'; C.Name := Doc.UniqueName('lblTotal'); C.Caption := 'Order total:'; C.Bold := True;
-      C.Left := 16; C.Top := Doc.Height - 40; C.Width := 100; C.Height := 22;
+      C.Align := 'right';
+      C.Left := Right - 270; C.Top := TotalTop + 2; C.Width := 120; C.Height := 22;
       Doc.Add(C);
       C := TaControlDef.Create;
       C.Kind := 'TextBox'; C.Name := Doc.UniqueName('txtTotal');
       C.ControlSource := '=Nz(DSum("UnitPrice * Quantity * (1 - Discount)", "OrderDetails", "OrderID = " & [OrderID]), 0) + Nz([Freight], 0)';
       C.Format := '#,##0.00';
       C.Bold := True;
-      C.Left := 120; C.Top := Doc.Height - 42; C.Width := 140; C.Height := 24;
+      C.Align := 'right';
+      C.SetX('locked', '1');
+      C.Left := Right - 140; C.Top := TotalTop; C.Width := 140; C.Height := 24;
       Doc.Add(C);
       SaveForm(ADb, ALog, Doc);
       for I := 0 to High(Mr.Items) do
