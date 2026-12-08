@@ -1,5 +1,13 @@
 # Promjene
 
+## 0.1.0-alpha.3
+
+* Dopisi se uređuju na A4 listu onako kako će izaći (WYSIWYG): oblikovanje teksta, polja kao nedjeljive pločice, tablica stavki u listu sa širinama stupaca koje se povlače mišem.
+* Zaglavlje i podnožje na svakom listu, brojevi stranica (`[stranica]`, `[stranica_ukupno]`), logo i potpis (Aplikacija → Poslovanje → Podaci o tvrtki) s veličinom koja se povlači mišem.
+* Pregled, PDF i Word zadržavaju oblikovanje i slike; PDF sada crta i podcrtani tekst.
+* Stari dopisi rade kao prije i u uređivaču se otvaraju već oblikovani.
+* Poznata ograničenja: u listu se vidi najviše 5 redaka tablice; u Wordu zaglavlje i podnožje stoje na početku i kraju svakog dopisa (ne kao Wordovo zaglavlje stranice); priručnik u programu još opisuje stari način pisanja dopisa.
+
 ## 0.1.0-alpha.2
 
 * Čarobnjak za forme bez popisa polja uzima sva polja (prije je nastajala prazna forma).

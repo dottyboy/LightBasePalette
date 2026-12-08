@@ -22,7 +22,8 @@ type
   end;
 
   TRCell = record
-    Ch: string;           { jedan UTF-8 znak }
+    Ch: string;           { jedan UTF-8 znak; kod polja cijela oznaka, npr. [naziv] }
+    Disp: string;         { neprazno = polje: crta se kao plocica s ovim natpisom i ne moze se razdvojiti }
     St: TRStyle;
     W: Integer;
   end;
@@ -44,6 +45,9 @@ type
 
   TRichCmd = (rcBold, rcItalic, rcUnderline, rcColor, rcLeft, rcCenter, rcRight, rcBullet, rcClear);
 
+  { dvoklik na zaglavlje (AFooter = False) ili podnozje lista }
+  TaFrameEvent = procedure(Sender: TObject; AFooter: Boolean) of object;
+
   TaRichSurface = class(TCustomControl)
   private
     FParas: TList;
@@ -56,6 +60,36 @@ type
     FTimer: TTimer;
     FOnChange, FOnState: TNotifyEvent;
     FDefPx: Integer;
+    FPageMode, FFieldChips: Boolean;
+    FPageW, FPageH, FPageMargin, FPageCount: Integer;
+    FTable: TRtTable;
+    FDragCol: Integer;
+    FOnColumns: TNotifyEvent;
+    FHeader, FFooter: string;
+    FBodyTop, FBodyBottom: Integer;
+    FPics: array[0..1] of TPicture;        { logo, potpis }
+    FPicW: array[0..1] of Integer;
+    FDragPic, FDragPicLeft: Integer;
+    FOnPicture: TNotifyEvent;
+    FOnFrame: TaFrameEvent;
+    function PicSize(AIndex: Integer): TRtPicSize;
+    function PicOfPara(APara: TRPara): Integer;
+    function FrameLayout(const AHtml: string; APage, APages: Integer): TRtLayout;
+    procedure PaintFrame(const AHtml: string; ATop, APage, APages: Integer);
+    function PictureHandleAt(X, Y: Integer): Integer;
+    procedure DragPicture(X: Integer);
+    function OriginX: Integer;
+    function OriginY: Integer;
+    function PageLeft: Integer;
+    procedure MergeFields;
+    function TableLineH: Integer;
+    function IsTablePara(APara: TRPara): Boolean;
+    function TableHeight: Integer;
+    function TableTop: Integer;
+    function ColumnBorderAt(X, Y: Integer): Integer;
+    procedure DragColumn(X: Integer);
+    procedure PaintTable(AX, AY: Integer; ASelected: Boolean; AAccent: TColor);
+    procedure SetPageMode(AValue: Boolean);
     function P(I: Integer): TRPara;
     function Cmp(const A, B: TRPos): Integer;
     function SelA: TRPos;
@@ -130,6 +164,35 @@ type
     function CurrentBullet: Boolean;
     function DefaultPt: Integer;
     function LineCount: Integer;
+    { nacin "stranica": listovi papira s marginama i prijelomom, mjere iste kao u ispisu }
+    procedure SetPage(AWidth, AHeight, AMargin: Integer);
+    procedure SetBaseFont(const AName: string; APx: Integer);
+    function PageCount: Integer;
+    { polje dopisa/izraz kao jedna plocica; AOwnLine = stavi u vlastiti redak }
+    procedure InsertField(const AToken: string; AOwnLine: Boolean = False);
+    function FieldCount: Integer;
+    { redak [tablica] crta se kao tablica; bez stupaca ostaje plocica }
+    procedure SetTable(const ATable: TRtTable);
+    function ColumnCount: Integer;
+    function ColumnWeight(I: Integer): Double;
+    { polozaj desnog ruba stupca I na zaslonu (za povlacenje); -1 ako tablice nema }
+    function ColumnEdgeX(I: Integer): Integer;
+    { javlja se kad korisnik povlacenjem promijeni sirine stupaca }
+    property OnColumns: TNotifyEvent read FOnColumns write FOnColumns;
+    { zaglavlje i podnozje ponavljaju se na svakom listu; uredjuju se zasebno }
+    procedure SetFrame(const AHeader, AFooter: string);
+    property OnFrame: TaFrameEvent read FOnFrame write FOnFrame;
+    { slika za redak [logo] / [potpis]; prazni bajtovi = nema slike (ostaje plocica) }
+    procedure SetPicture(const AName, ABytes: string; AWidth: Integer);
+    function PictureWidth(const AName: string): Integer;
+    { donji desni kut prve takve slike u tekstu, na zaslonu (za povlacenje); (-1,-1) ako je nema }
+    function PictureCorner(const AName: string): TPoint;
+    property OnPicture: TNotifyEvent read FOnPicture write FOnPicture;
+    { gornji i donji rub dijela lista za tekst }
+    function BodyTop: Integer;
+    function BodyBottom: Integer;
+    property PageMode: Boolean read FPageMode write SetPageMode;
+    property FieldChips: Boolean read FFieldChips write FFieldChips;
     property ReadOnly: Boolean read FReadOnly write SetReadOnly;
     property OnChange: TNotifyEvent read FOnChange write FOnChange;
     property OnState: TNotifyEvent read FOnState write FOnState;
@@ -196,6 +259,8 @@ const
   PadY = 5;
   BarW = 10;
   BulletIndent = 22;
+  PageGap = 16;         { razmak izmedu listova na zaslonu }
+  ChipPad = 3;
   SizesList: array[0..8] of Integer = (8, 9, 10, 11, 12, 14, 16, 18, 24);
   SwatchCols: array[0..15] of Integer = (
     $000000, $7F7F7F, $C00000, $FF0000, $ED7D31, $FFC000, $FFFF00, $92D050,
@@ -223,6 +288,25 @@ begin
   Result := (Ord(S[1]) >= 128) or (S[1] in ['0'..'9', 'a'..'z', 'A'..'Z', '_']);
 end;
 
+{ natpis plocice: [dug|0.00] -> ‹dug›, [tablica] -> ‹tablica stavki›, {izraz} -> ‹= izraz› }
+function FieldLabel(const AToken: string): string;
+var
+  S: string;
+  K: Integer;
+begin
+  S := Copy(AToken, 2, Length(AToken) - 2);
+  if (AToken <> '') and (AToken[1] = '{') then
+  begin
+    if UTF8Length(S) > 28 then S := UTF8Copy(S, 1, 27) + '…';
+    Exit('‹= ' + S + '›');
+  end;
+  K := Pos('|', S);
+  if K > 0 then S := Copy(S, 1, K - 1);
+  if SameText(S, 'tablica') then S := 'tablica stavki'
+  else if SameText(Copy(S, 1, 6), 'firma_') then S := 'firma: ' + Copy(S, 7, MaxInt);
+  Result := '‹' + S + '›';
+end;
+
 function PosR(APara, AOff: Integer): TRPos;
 begin
   Result.Para := APara;
@@ -244,6 +328,17 @@ begin
   FTyping := NoStyle;
   FGoalX := -1;
   FDirty := True;
+  FPageW := 794;
+  FPageH := 1123;
+  FPageMargin := 64;
+  FPageCount := 1;
+  FDragCol := -1;
+  FDragPic := -1;
+  FPicW[0] := 180;
+  FPicW[1] := 160;
+  FBodyTop := 64;
+  FBodyBottom := 1123 - 64;
+  FTable.TotalCol := -1;
   Width := 300;
   Height := 120;
   FTimer := TTimer.Create(Self);
@@ -260,6 +355,8 @@ begin
   FParas.Free;
   FUndo.Free;
   FRedo.Free;
+  FPics[0].Free;
+  FPics[1].Free;
   inherited Destroy;
 end;
 
@@ -337,6 +434,544 @@ begin
   Invalidate;
 end;
 
+{ ---------------- stranica i polja ---------------- }
+
+function TaRichSurface.PageLeft: Integer;
+begin
+  Result := Max(PageGap, (Width - BarW - FPageW) div 2);
+end;
+
+function TaRichSurface.OriginX: Integer;
+begin
+  if FPageMode then Result := PageLeft + FPageMargin else Result := PadX;
+end;
+
+function TaRichSurface.OriginY: Integer;
+begin
+  if FPageMode then Result := PageGap + FBodyTop else Result := PadY;
+end;
+
+procedure TaRichSurface.SetPageMode(AValue: Boolean);
+begin
+  FPageMode := AValue;
+  FDirty := True;
+  Invalidate;
+end;
+
+procedure TaRichSurface.SetPage(AWidth, AHeight, AMargin: Integer);
+begin
+  FPageW := AWidth;
+  FPageH := AHeight;
+  FPageMargin := AMargin;
+  FDirty := True;
+  Invalidate;
+end;
+
+procedure TaRichSurface.SetBaseFont(const AName: string; APx: Integer);
+begin
+  Font.Name := AName;
+  Font.Height := -APx;
+  FDirty := True;
+  Invalidate;
+end;
+
+function TaRichSurface.PageCount: Integer;
+begin
+  EnsureLayout;
+  Result := FPageCount;
+end;
+
+function TaRichSurface.FieldCount: Integer;
+var
+  I, K: Integer;
+begin
+  Result := 0;
+  for I := 0 to FParas.Count - 1 do
+    for K := 0 to High(P(I).Cells) do
+      if P(I).Cells[K].Disp <> '' then Inc(Result);
+end;
+
+{ oznake [..] i {..} istog stila spajaju se u jednu celiju (plocicu) }
+procedure TaRichSurface.MergeFields;
+var
+  I, K, J, M, N: Integer;
+  Pa: TRPara;
+  Tok: string;
+  Close_: string;
+begin
+  for I := 0 to FParas.Count - 1 do
+  begin
+    Pa := P(I);
+    N := 0;
+    K := 0;
+    while K <= High(Pa.Cells) do
+    begin
+      if (Pa.Cells[K].Disp = '') and ((Pa.Cells[K].Ch = '[') or (Pa.Cells[K].Ch = '{')) then
+      begin
+        if Pa.Cells[K].Ch = '[' then Close_ := ']' else Close_ := '}';
+        Tok := Pa.Cells[K].Ch;
+        J := K + 1;
+        while (J <= High(Pa.Cells)) and (J - K < 120) and (Pa.Cells[J].Disp = '') and SameStyle(Pa.Cells[J].St, Pa.Cells[K].St) and
+              (Pa.Cells[J].Ch <> Close_) and (Pa.Cells[J].Ch <> Pa.Cells[K].Ch) do
+        begin
+          Tok := Tok + Pa.Cells[J].Ch;
+          Inc(J);
+        end;
+        if (J <= High(Pa.Cells)) and (J > K + 1) and (Pa.Cells[J].Ch = Close_) and SameStyle(Pa.Cells[J].St, Pa.Cells[K].St) then
+        begin
+          Pa.Cells[N] := Pa.Cells[K];
+          Pa.Cells[N].Ch := Tok + Close_;
+          Pa.Cells[N].Disp := FieldLabel(Pa.Cells[N].Ch);
+          Inc(N);
+          K := J + 1;
+          Continue;
+        end;
+      end;
+      M := K;
+      if N <> M then Pa.Cells[N] := Pa.Cells[M];
+      Inc(N);
+      Inc(K);
+    end;
+    SetLength(Pa.Cells, N);
+  end;
+end;
+
+procedure TaRichSurface.InsertField(const AToken: string; AOwnLine: Boolean);
+begin
+  if FReadOnly or (Length(AToken) < 3) then Exit;
+  PushUndo;
+  DeleteSel;
+  if AOwnLine and (FCaret.Off > 0) then SplitPara;
+  InsertCell(AToken);
+  if FFieldChips then P(FCaret.Para).Cells[FCaret.Off - 1].Disp := FieldLabel(AToken);
+  if AOwnLine and (FCaret.Off < ParaLen(FCaret.Para)) then
+  begin
+    SplitPara;
+    FCaret := PosR(FCaret.Para - 1, ParaLen(FCaret.Para - 1));
+    FAnchor := FCaret;
+  end;
+  FGoalX := -1;
+  Changed;
+  EnsureCaretVisible;
+  FCaretOn := True;
+  Invalidate;
+end;
+
+{ ---------------- zaglavlje, podnozje i slike ---------------- }
+
+function TaRichSurface.BodyTop: Integer;
+begin
+  EnsureLayout;
+  Result := FBodyTop;
+end;
+
+function TaRichSurface.BodyBottom: Integer;
+begin
+  EnsureLayout;
+  Result := FBodyBottom;
+end;
+
+procedure TaRichSurface.SetFrame(const AHeader, AFooter: string);
+begin
+  FHeader := AHeader;
+  FFooter := AFooter;
+  FDirty := True;
+  Invalidate;
+end;
+
+procedure TaRichSurface.SetPicture(const AName, ABytes: string; AWidth: Integer);
+var
+  I: Integer;
+  Ms: TStringStream;
+begin
+  if SameText(AName, 'logo') then I := 0 else I := 1;
+  FreeAndNil(FPics[I]);
+  if AWidth > 0 then FPicW[I] := AWidth;
+  if ABytes <> '' then
+  begin
+    Ms := TStringStream.Create(ABytes);
+    FPics[I] := TPicture.Create;
+    try
+      try
+        FPics[I].LoadFromStream(Ms);
+      except
+        FreeAndNil(FPics[I]);
+      end;
+    finally
+      Ms.Free;
+    end;
+  end;
+  FDirty := True;
+  Invalidate;
+end;
+
+function TaRichSurface.PictureWidth(const AName: string): Integer;
+begin
+  if SameText(AName, 'logo') then Result := FPicW[0] else Result := FPicW[1];
+end;
+
+function TaRichSurface.PicSize(AIndex: Integer): TRtPicSize;
+var
+  W: Integer;
+begin
+  Result := Default(TRtPicSize);
+  if AIndex = 0 then Result.Name := 'logo' else Result.Name := 'potpis';
+  if (FPics[AIndex] = nil) or (FPics[AIndex].Width < 1) or (FPics[AIndex].Height < 1) then Exit;
+  W := EnsureRange(FPicW[AIndex], 24, FPageW - 2 * FPageMargin);
+  Result.W := W;
+  Result.H := Max(1, Round(W * FPics[AIndex].Height / FPics[AIndex].Width));
+end;
+
+{ 0 logo, 1 potpis kad je odlomak slika koju imamo; inace -1 }
+function TaRichSurface.PicOfPara(APara: TRPara): Integer;
+var
+  K: Integer;
+  S, N: string;
+begin
+  Result := -1;
+  if not FPageMode then Exit;
+  S := '';
+  for K := 0 to High(APara.Cells) do
+  begin
+    S := S + APara.Cells[K].Ch;
+    if Length(S) > 40 then Exit;
+  end;
+  N := RtPictureName(S);
+  if N = 'logo' then Result := 0 else if N = 'potpis' then Result := 1;
+  if (Result >= 0) and (PicSize(Result).W = 0) then Result := -1;
+end;
+
+{ zaglavlje/podnozje slozeno kao u ispisu; polja se vide kao ‹naziv›, brojevi stranica kao brojevi }
+function TaRichSurface.FrameLayout(const AHtml: string; APage, APages: Integer): TRtLayout;
+var
+  Doc: TRtDoc;
+  I, J, A, B: Integer;
+  S, Tok, Out_: string;
+  Close_: Char;
+begin
+  Result := Default(TRtLayout);
+  if (not FPageMode) or (Trim(AHtml) = '') or (Trim(RtToPlain(AHtml)) = '') then Exit;
+  Doc := TRtDoc.Create;
+  try
+    Doc.LoadHtml(AHtml);
+    for I := 0 to Doc.Count - 1 do
+      if RtPictureName(Doc[I].PlainText) = '' then
+        for J := 0 to High(Doc[I].Runs) do
+        begin
+          S := Doc[I].Runs[J].Text;
+          Out_ := '';
+          A := 1;
+          while A <= Length(S) do
+          begin
+            if S[A] in ['[', '{'] then
+            begin
+              if S[A] = '[' then Close_ := ']' else Close_ := '}';
+              B := A + 1;
+              while (B <= Length(S)) and (S[B] <> Close_) do Inc(B);
+              if B <= Length(S) then
+              begin
+                Tok := Copy(S, A, B - A + 1);
+                if SameText(Tok, '[stranica]') then Out_ := Out_ + IntToStr(APage)
+                else if SameText(Tok, '[stranica_ukupno]') then Out_ := Out_ + IntToStr(APages)
+                else Out_ := Out_ + FieldLabel(Tok);
+                A := B + 1;
+                Continue;
+              end;
+            end;
+            Out_ := Out_ + S[A];
+            Inc(A);
+          end;
+          Doc[I].Runs[J].Text := Out_;
+        end;
+    Result := RtStack(Doc, FPageW - 2 * FPageMargin, FDefPx, [PicSize(0), PicSize(1)]);
+  finally
+    Doc.Free;
+  end;
+end;
+
+procedure TaRichSurface.PaintFrame(const AHtml: string; ATop, APage, APages: Integer);
+var
+  Lay: TRtLayout;
+  I, J, X, Y, Pi_: Integer;
+  Sg: TRtSeg;
+begin
+  Lay := FrameLayout(AHtml, APage, APages);
+  for I := 0 to High(Lay.Lines) do
+  begin
+    Y := ATop + Lay.Lines[I].Y;
+    for J := 0 to High(Lay.Lines[I].Segs) do
+    begin
+      Sg := Lay.Lines[I].Segs[J];
+      X := OriginX + Sg.X;
+      if Sg.Pic <> '' then
+      begin
+        if Sg.Pic = 'logo' then Pi_ := 0 else Pi_ := 1;
+        Canvas.StretchDraw(Rect(X, Y, X + Sg.W, Y + Lay.Lines[I].H), FPics[Pi_].Graphic);
+        Continue;
+      end;
+      Canvas.Font.Name := Font.Name;
+      Canvas.Font.Height := -Sg.Px;
+      Canvas.Font.Style := [];
+      if Sg.Bold then Canvas.Font.Style := Canvas.Font.Style + [fsBold];
+      if Sg.Italic then Canvas.Font.Style := Canvas.Font.Style + [fsItalic];
+      if Sg.Underline then Canvas.Font.Style := Canvas.Font.Style + [fsUnderline];
+      { sivlje od teksta: vidi se da se ne uredjuje na ovom mjestu }
+      if Sg.Color = 0 then Canvas.Font.Color := TColor($00606060) else Canvas.Font.Color := RgbToColor(Sg.Color);
+      Canvas.Brush.Style := bsClear;
+      Canvas.TextOut(X, Y + Lay.Lines[I].H - Sg.Px * 12 div 10 + 1, Sg.Text);
+      Canvas.Brush.Style := bsSolid;
+    end;
+  end;
+end;
+
+function TaRichSurface.PictureCorner(const AName: string): TPoint;
+var
+  I, K: Integer;
+begin
+  Result := Point(-1, -1);
+  EnsureLayout;
+  if SameText(AName, 'logo') then K := 0 else K := 1;
+  for I := 0 to High(FLines) do
+    if PicOfPara(P(FLines[I].Para)) = K then
+      Exit(Point(FLines[I].X0 + PicSize(K).W, OriginY + FLines[I].Y - FTop + FLines[I].H));
+end;
+
+{ indeks retka cija je rucica slike pod misem; -1 nijedan }
+function TaRichSurface.PictureHandleAt(X, Y: Integer): Integer;
+var
+  I, K: Integer;
+begin
+  Result := -1;
+  EnsureLayout;
+  for I := 0 to High(FLines) do
+  begin
+    K := PicOfPara(P(FLines[I].Para));
+    if (K >= 0) and (Abs(X - (FLines[I].X0 + PicSize(K).W)) <= 7) and
+       (Abs(Y - (OriginY + FLines[I].Y - FTop + FLines[I].H)) <= 7) then Exit(I);
+  end;
+end;
+
+procedure TaRichSurface.DragPicture(X: Integer);
+var
+  W: Integer;
+begin
+  if (FDragPic < 0) then Exit;
+  W := X - FDragPicLeft;
+  W := EnsureRange(W, 24, FPageW - 2 * FPageMargin);
+  if W = FPicW[FDragPic] then Exit;
+  FPicW[FDragPic] := W;
+  FDirty := True;
+  Invalidate;
+end;
+
+{ ---------------- tablica stavki u listu ---------------- }
+
+{ visina retka tablice, ista kao u ispisu dopisa }
+function TaRichSurface.TableLineH: Integer;
+begin
+  Result := Round(FDefPx * 1.55);
+end;
+
+function TaRichSurface.IsTablePara(APara: TRPara): Boolean;
+var
+  K: Integer;
+  S: string;
+begin
+  Result := False;
+  if (not FPageMode) or (Length(FTable.Titles) = 0) then Exit;
+  S := '';
+  for K := 0 to High(APara.Cells) do S := S + APara.Cells[K].Ch;
+  Result := Trim(S) = '[tablica]';
+end;
+
+function TaRichSurface.TableHeight: Integer;
+var
+  Lh, N: Integer;
+begin
+  Lh := TableLineH;
+  N := Length(FTable.Rows);
+  if (N = 0) or (FTable.More > 0) then Inc(N);
+  Result := Lh + 3 + N * Lh;
+  if FTable.TotalCol >= 0 then Inc(Result, 3 + Lh + 10) else Inc(Result, 4);
+end;
+
+procedure TaRichSurface.SetTable(const ATable: TRtTable);
+begin
+  FTable := ATable;
+  FDragCol := -1;
+  FDirty := True;
+  Invalidate;
+end;
+
+function TaRichSurface.ColumnCount: Integer;
+begin
+  Result := Length(FTable.Titles);
+end;
+
+function TaRichSurface.ColumnWeight(I: Integer): Double;
+begin
+  if (I >= 0) and (I <= High(FTable.Weights)) then Result := FTable.Weights[I] else Result := 0;
+end;
+
+function TaRichSurface.ColumnEdgeX(I: Integer): Integer;
+var
+  J: Integer;
+  Sum, Acc: Double;
+begin
+  EnsureLayout;
+  if (TableTop < 0) or (I < 0) or (I > High(FTable.Weights)) then Exit(-1);
+  Sum := 0;
+  for J := 0 to High(FTable.Weights) do Sum := Sum + FTable.Weights[J];
+  Acc := 0;
+  for J := 0 to I do Acc := Acc + FTable.Weights[J];
+  Result := OriginX + Round((FPageW - 2 * FPageMargin) * Acc / Sum);
+end;
+
+{ gornji rub prve tablice na zaslonu; -1 ako je nema }
+function TaRichSurface.TableTop: Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FLines) do
+    if IsTablePara(P(FLines[I].Para)) then Exit(OriginY + FLines[I].Y - FTop);
+  Result := -1;
+end;
+
+{ iznad kojeg je unutarnjeg ruba stupca tocka (0 = desni rub prvog stupca); -1 nijednog }
+function TaRichSurface.ColumnBorderAt(X, Y: Integer): Integer;
+var
+  I, J, Top_: Integer;
+begin
+  Result := -1;
+  EnsureLayout;
+  for I := 0 to High(FLines) do
+    if IsTablePara(P(FLines[I].Para)) then
+    begin
+      Top_ := OriginY + FLines[I].Y - FTop;
+      if (Y < Top_) or (Y > Top_ + FLines[I].H) then Continue;
+      for J := 0 to High(FTable.Weights) - 1 do
+        if Abs(X - ColumnEdgeX(J)) <= 4 then Exit(J);
+    end;
+end;
+
+{ rub izmedu stupaca FDragCol i FDragCol+1 ide za misem, u koracima od 1 % sirine; ostali stupci stoje }
+procedure TaRichSurface.DragColumn(X: Integer);
+var
+  J: Integer;
+  Sum, Left_, Pair, W: Double;
+begin
+  Sum := 0;
+  for J := 0 to High(FTable.Weights) do Sum := Sum + FTable.Weights[J];
+  if Sum <= 0 then Exit;
+  { udjeli u postocima, cijeli brojevi }
+  if Round(Sum) <> 100 then
+  begin
+    for J := 0 to High(FTable.Weights) do FTable.Weights[J] := Max(1, Round(FTable.Weights[J] * 100 / Sum));
+    Sum := 0;
+    for J := 0 to High(FTable.Weights) do Sum := Sum + FTable.Weights[J];
+    FTable.Weights[High(FTable.Weights)] := FTable.Weights[High(FTable.Weights)] + 100 - Sum;
+  end;
+  Left_ := 0;
+  for J := 0 to FDragCol - 1 do Left_ := Left_ + FTable.Weights[J];
+  Pair := FTable.Weights[FDragCol] + FTable.Weights[FDragCol + 1];
+  W := Round((X - OriginX) * 100 / (FPageW - 2 * FPageMargin)) - Left_;
+  if W > Pair - 5 then W := Pair - 5;
+  if W < 5 then W := 5;
+  if W = FTable.Weights[FDragCol] then Exit;
+  FTable.Weights[FDragCol] := W;
+  FTable.Weights[FDragCol + 1] := Pair - W;
+  Invalidate;
+end;
+
+procedure TaRichSurface.PaintTable(AX, AY: Integer; ASelected: Boolean; AAccent: TColor);
+var
+  Lh, Y, R, J, Wd: Integer;
+  X: array of Integer;
+  Sum, Acc: Double;
+
+  procedure Cell_(ACol, ATop: Integer; const AText, AAlign: string; ABold: Boolean);
+  var
+    Tw, Tx, L_, R_: Integer;
+    Keep: TRect;
+  begin
+    L_ := X[ACol] + 3;
+    R_ := X[ACol + 1] - 3;
+    if R_ <= L_ then Exit;
+    if ABold then Canvas.Font.Style := [fsBold] else Canvas.Font.Style := [];
+    Tw := Canvas.TextWidth(AText);
+    if AAlign = 'right' then Tx := R_ - Tw
+    else if AAlign = 'center' then Tx := (L_ + R_ - Tw) div 2
+    else Tx := L_;
+    if Tx < L_ then Tx := L_;
+    Keep := Rect(L_, ATop, R_, ATop + Lh);
+    Canvas.TextRect(Keep, Tx, ATop + (Lh - Canvas.TextHeight('Ag')) div 2, AText);
+  end;
+
+begin
+  Lh := TableLineH;
+  Wd := FPageW - 2 * FPageMargin;
+  Sum := 0;
+  for J := 0 to High(FTable.Weights) do Sum := Sum + FTable.Weights[J];
+  if Sum <= 0 then Exit;
+  SetLength(X, Length(FTable.Weights) + 1);
+  Acc := 0;
+  X[0] := AX;
+  for J := 0 to High(FTable.Weights) do
+  begin
+    Acc := Acc + FTable.Weights[J];
+    X[J + 1] := AX + Round(Wd * Acc / Sum);
+  end;
+  Canvas.Font.Name := Font.Name;
+  Canvas.Font.Height := -FDefPx;
+  Canvas.Font.Color := clBlack;
+  Canvas.Brush.Style := bsSolid;
+  Canvas.Brush.Color := TColor($00FBF3EC);
+  Canvas.Pen.Style := psClear;
+  Canvas.FillRect(AX, AY, AX + Wd, AY + Lh);
+  Canvas.Pen.Style := psSolid;
+  Canvas.Brush.Style := bsClear;
+  Y := AY;
+  for J := 0 to High(FTable.Titles) do Cell_(J, Y, FTable.Titles[J], FTable.Aligns[J], True);
+  Inc(Y, Lh);
+  Canvas.Pen.Color := clBlack;
+  Canvas.Line(AX, Y - 2, AX + Wd, Y - 2);
+  Inc(Y, 3);
+  for R := 0 to High(FTable.Rows) do
+  begin
+    for J := 0 to High(FTable.Titles) do Cell_(J, Y, FTable.Rows[R][J], FTable.Aligns[J], False);
+    Inc(Y, Lh);
+  end;
+  if (Length(FTable.Rows) = 0) or (FTable.More > 0) then
+  begin
+    Canvas.Font.Style := [];
+    Canvas.Font.Color := clGray;
+    if FTable.More > 0 then Canvas.TextOut(AX + 3, Y + 2, '… + ' + IntToStr(FTable.More))
+    else Canvas.TextOut(AX + 3, Y + 2, '…');
+    Canvas.Font.Color := clBlack;
+    Inc(Y, Lh);
+  end;
+  if FTable.TotalCol >= 0 then
+  begin
+    Canvas.Line(AX, Y, AX + Wd, Y);
+    Inc(Y, 3);
+    Cell_(0, Y, FTable.TotalLabel, 'left', True);
+    Cell_(FTable.TotalCol, Y, FTable.TotalText, FTable.Aligns[FTable.TotalCol], True);
+    Inc(Y, Lh);
+  end;
+  { crte medu stupcima samo na zaslonu: tu se hvata misem }
+  Canvas.Pen.Color := TColor($00D8C8B8);
+  Canvas.Pen.Style := psDot;
+  for J := 1 to High(FTable.Weights) do Canvas.Line(X[J], AY, X[J], Y);
+  Canvas.Pen.Style := psSolid;
+  if ASelected then
+  begin
+    Canvas.Pen.Color := AAccent;
+    Canvas.Brush.Style := bsClear;
+    Canvas.Rectangle(AX - 2, AY - 1, AX + Wd + 2, Y + 1);
+  end;
+  Canvas.Brush.Style := bsSolid;
+end;
+
 { ---------------- model <-> HTML ---------------- }
 
 function TaRichSurface.GetHtml: string;
@@ -412,6 +1047,7 @@ begin
         for K := 1 to Len do
         begin
           Pa.Cells[N + K - 1].Ch := UTF8Copy(R.Text, K, 1);
+          Pa.Cells[N + K - 1].Disp := '';
           Pa.Cells[N + K - 1].St := St;
         end;
         Inc(N, Len);
@@ -419,6 +1055,7 @@ begin
       FParas.Add(Pa);
     end;
     if FParas.Count = 0 then FParas.Add(TRPara.Create);
+    if FFieldChips then MergeFields;
   finally
     Doc.Free;
     FLoading := False;
@@ -460,7 +1097,8 @@ end;
 
 procedure TaRichSurface.Layout;
 var
-  I, K, N, W, LastBrk, LineStart, Avail, Y, H, Indent, Lw, Ci, Cw: Integer;
+  I, K, N, W, LastBrk, LineStart, Avail, Y, H, Indent, Lw, Ci, Cw, TextH, PageNo, Prev, Cur: Integer;
+  Word_: string;
   Pa: TRPara;
   Last: TRStyle;
   Have: Boolean;
@@ -486,10 +1124,16 @@ var
       Dec(Tw, Pa.Cells[J].W);
       Dec(J);
     end;
-    X0 := PadX + Indent;
+    X0 := OriginX + Indent;
     case Pa.Align of
       raCenter: X0 := X0 + Max(0, (Avail - Tw) div 2);
       raRight: X0 := X0 + Max(0, Avail - Tw);
+    end;
+    { redak koji ne stane na list ide na sljedeci (isto pravilo kao u ispisu) }
+    if FPageMode and (Y - PageNo * (FPageH + PageGap) + Hh > TextH) and (Y > PageNo * (FPageH + PageGap)) then
+    begin
+      Inc(PageNo);
+      Y := PageNo * (FPageH + PageGap);
     end;
     SetLength(FLines, N + 1);
     FLines[N].Para := I;
@@ -512,11 +1156,18 @@ begin
   Y := 0;
   SetLength(FLines, 0);
   FLayoutW := Width;
+  PageNo := 0;
+  FBodyTop := FPageMargin;
+  FBodyBottom := FPageH - FPageMargin;
+  if FPageMode then
+    RtBodyArea(FPageH, FPageMargin, FrameLayout(FHeader, 1, 1).Height, FrameLayout(FFooter, 1, 1).Height, FBodyTop, FBodyBottom);
+  TextH := FBodyBottom - FBodyTop;
   for I := 0 to FParas.Count - 1 do
   begin
     Pa := P(I);
     if Pa.Bullet then Indent := BulletIndent else Indent := 0;
-    Avail := Max(30, Width - 2 * PadX - BarW - Indent);
+    if FPageMode then Avail := FPageW - 2 * FPageMargin - Indent
+    else Avail := Max(30, Width - 2 * PadX - BarW - Indent);
     { sirine znakova }
     Have := False;
     Last := Def;
@@ -528,11 +1179,72 @@ begin
         Last := Pa.Cells[K].St;
         Have := True;
       end;
-      Pa.Cells[K].W := Canvas.TextWidth(Pa.Cells[K].Ch);
+      if Pa.Cells[K].Disp <> '' then Pa.Cells[K].W := Canvas.TextWidth(Pa.Cells[K].Disp) + 2 * ChipPad
+      else Pa.Cells[K].W := Canvas.TextWidth(Pa.Cells[K].Ch);
+    end;
+    { na stranici rijec ima tocno onu sirinu koju ce imati u ispisu (mjeri se cijela, ne znak po znak) }
+    if FPageMode then
+    begin
+      Word_ := '';
+      Prev := 0;
+      for K := 0 to High(Pa.Cells) do
+      begin
+        if (Pa.Cells[K].Disp <> '') or (Pa.Cells[K].Ch = ' ') or
+           ((K > 0) and not SameStyle(Pa.Cells[K].St, Pa.Cells[K - 1].St)) then
+        begin
+          Word_ := '';
+          Prev := 0;
+        end;
+        if (Pa.Cells[K].Disp <> '') or (Pa.Cells[K].Ch = ' ') then Continue;
+        SetFont(Pa.Cells[K].St, clBlack);
+        Word_ := Word_ + Pa.Cells[K].Ch;
+        Cur := Canvas.TextWidth(Word_);
+        Pa.Cells[K].W := Cur - Prev;
+        Prev := Cur;
+      end;
     end;
     if Length(Pa.Cells) = 0 then
     begin
       Emit(0, 0);
+      Continue;
+    end;
+    K := PicOfPara(Pa);
+    if K >= 0 then
+    begin
+      { slika je jedan redak njezine visine, poravnat kao odlomak }
+      Cw := PicSize(K).W;
+      H := PicSize(K).H;
+      for Ci := 0 to High(Pa.Cells) do
+        if Pa.Cells[Ci].Disp <> '' then Pa.Cells[Ci].W := Cw else Pa.Cells[Ci].W := 0;
+      Emit(0, Length(Pa.Cells));
+      Y := FLines[N - 1].Y;
+      if (Y - PageNo * (FPageH + PageGap) + H > TextH) and (Y > PageNo * (FPageH + PageGap)) then
+      begin
+        Inc(PageNo);
+        Y := PageNo * (FPageH + PageGap);
+      end;
+      FLines[N - 1].Y := Y;
+      FLines[N - 1].H := H;
+      Inc(Y, H);
+      Continue;
+    end;
+    if IsTablePara(Pa) then
+    begin
+      { cijeli odlomak je jedan visok redak; oznaka zauzima svu sirinu }
+      for K := 0 to High(Pa.Cells) do
+        if Pa.Cells[K].Disp <> '' then Pa.Cells[K].W := Avail else Pa.Cells[K].W := 0;
+      Emit(0, Length(Pa.Cells));
+      H := TableHeight;
+      Y := FLines[N - 1].Y;
+      if (Y - PageNo * (FPageH + PageGap) + H > TextH) and (Y > PageNo * (FPageH + PageGap)) then
+      begin
+        Inc(PageNo);
+        Y := PageNo * (FPageH + PageGap);
+      end;
+      FLines[N - 1].Y := Y;
+      FLines[N - 1].H := H;
+      FLines[N - 1].X0 := OriginX;
+      Inc(Y, H);
       Continue;
     end;
     Ci := 0;
@@ -559,6 +1271,9 @@ begin
     Emit(LineStart, Length(Pa.Cells));
   end;
   FContentH := Y;
+  FPageCount := PageNo + 1;
+  { cijela visina listova, umanjena za 2*PadY da racun pomaka ostane isti kao bez stranica }
+  if FPageMode then FContentH := FPageCount * (FPageH + PageGap) + PageGap - 2 * PadY;
   H := Height - 2 * PadY;
   Lw := Max(0, FContentH - H);
   if FTop > Lw then FTop := Lw;
@@ -613,7 +1328,7 @@ var
   Dy: Integer;
 begin
   EnsureLayout;
-  Dy := Y - PadY + FTop;
+  Dy := Y - OriginY + FTop;
   L := High(FLines);
   for I := 0 to High(FLines) do
     if Dy < FLines[I].Y + FLines[I].H then begin L := I; Break; end;
@@ -637,7 +1352,12 @@ begin
   EnsureLayout;
   L := LineOf(FCaret);
   Vh := Height - 2 * PadY;
-  if FLines[L].Y < FTop then FTop := FLines[L].Y
+  if FPageMode then
+  begin
+    if OriginY + FLines[L].Y - FTop < 4 then FTop := OriginY + FLines[L].Y - 4
+    else if OriginY + FLines[L].Y + FLines[L].H - FTop > Height - 4 then FTop := OriginY + FLines[L].Y + FLines[L].H - Height + 4;
+  end
+  else if FLines[L].Y < FTop then FTop := FLines[L].Y
   else if FLines[L].Y + FLines[L].H > FTop + Vh then FTop := FLines[L].Y + FLines[L].H - Vh;
   if FTop < 0 then FTop := 0;
 end;
@@ -821,6 +1541,7 @@ begin
   SetLength(Pa.Cells, N + 1);
   for K := N downto FCaret.Off + 1 do Pa.Cells[K] := Pa.Cells[K - 1];
   Pa.Cells[FCaret.Off].Ch := ACh;
+  Pa.Cells[FCaret.Off].Disp := '';
   Pa.Cells[FCaret.Off].St := FTyping;
   Pa.Cells[FCaret.Off].W := 0;
   Inc(FCaret.Off);
@@ -854,7 +1575,7 @@ end;
 procedure TaRichSurface.InsertText(const AText: string);
 var
   S, Ch: string;
-  I, Len: Integer;
+  I, Len, Tail: Integer;
 begin
   if FReadOnly then Exit;
   S := StringReplace(StringReplace(AText, #13#10, #10, [rfReplaceAll]), #13, #10, [rfReplaceAll]);
@@ -867,6 +1588,14 @@ begin
     Ch := UTF8Copy(S, I, 1);
     if Ch = #10 then SplitPara
     else if Ch >= ' ' then InsertCell(Ch);
+  end;
+  { dovrsena (utipkana ili zalijepljena) oznaka postaje plocica; kursor ostaje iza nje }
+  if FFieldChips and ((Pos(']', S) > 0) or (Pos('}', S) > 0)) then
+  begin
+    Tail := ParaLen(FCaret.Para) - FCaret.Off;
+    MergeFields;
+    FCaret.Off := Max(0, ParaLen(FCaret.Para) - Tail);
+    FAnchor := FCaret;
   end;
   FGoalX := -1;
   Changed;
@@ -940,7 +1669,7 @@ begin
   L := LineOf(FCaret) + ADelta;
   if L < 0 then begin MoveTo(PosR(0, 0), AExtend); Exit; end;
   if L > High(FLines) then begin MoveTo(PosR(FParas.Count - 1, ParaLen(FParas.Count - 1)), AExtend); Exit; end;
-  Q := PosAt(FGoalX, FLines[L].Y - FTop + PadY + 1);
+  Q := PosAt(FGoalX, FLines[L].Y - FTop + OriginY + 1);
   N := Q.Off;
   { ne na pocetak sljedeceg retka istog odlomka }
   if (N >= FLines[L].C1) and (FLines[L].C1 < ParaLen(FLines[L].Para)) then N := FLines[L].C1 - 1;
@@ -1157,7 +1886,7 @@ end;
 procedure TaRichSurface.Paint;
 var
   T: TaThemeTokens;
-  Bg, Br, Tx, SelBg, SelTx: TColor;
+  Bg, Br, Tx, SelBg, SelTx, ChipBg: TColor;
   R, I, K, Y, X, ThH, ThY, Vh, Cx, A0, A1, Run0, Rows: Integer;
   Foc: Boolean;
   A, B: TRPos;
@@ -1169,7 +1898,7 @@ var
 
   procedure FlushRun(AFrom, ATo: Integer; AX: Integer; AIsSel: Boolean);
   var
-    J, Ww: Integer;
+    J, Ww, Xx, From_, Ty: Integer;
     Txt: string;
   begin
     if ATo <= AFrom then Exit;
@@ -1188,8 +1917,49 @@ var
       Canvas.Font.Color := SelTx;
     end
     else SetFont(Pa.Cells[AFrom].St, Tx);
+    Ty := Y + Ln.H - PxOf(Pa.Cells[AFrom].St) * 12 div 10 + 1;
+    if not (FPageMode or FFieldChips) then
+    begin
+      Canvas.Brush.Style := bsClear;
+      Canvas.TextOut(AX, Ty, Txt);
+      Canvas.Brush.Style := bsSolid;
+      Exit;
+    end;
+    { rijec po rijec na izracunanim mjestima; polje dobiva podlogu }
+    Xx := AX;
+    From_ := AX;
+    Txt := '';
+    for J := AFrom to ATo - 1 do
+    begin
+      if (Pa.Cells[J].Disp <> '') or (Pa.Cells[J].Ch = ' ') then
+      begin
+        Canvas.Brush.Style := bsClear;
+        { unutar podcrtanog razmak ide uz rijec, da crta tece (isto kao u ispisu) }
+        if (Txt <> '') and (Pa.Cells[J].Ch = ' ') and Pa.Cells[J].St.Underline and (J < ATo - 1) then Txt := Txt + ' ';
+        if Txt <> '' then Canvas.TextOut(From_, Ty, Txt);
+        Txt := '';
+        if Pa.Cells[J].Disp <> '' then
+        begin
+          if not AIsSel then
+          begin
+            Canvas.Brush.Style := bsSolid;
+            Canvas.Brush.Color := ChipBg;
+            Canvas.Pen.Color := SelBg;
+            Canvas.RoundRect(Xx + 1, Y + 1, Xx + Pa.Cells[J].W - 1, Y + Ln.H - 1, 6, 6);
+          end;
+          Canvas.Brush.Style := bsClear;
+          Canvas.TextOut(Xx + ChipPad, Ty, Pa.Cells[J].Disp);
+        end;
+      end
+      else
+      begin
+        if Txt = '' then From_ := Xx;
+        Txt := Txt + Pa.Cells[J].Ch;
+      end;
+      Inc(Xx, Pa.Cells[J].W);
+    end;
     Canvas.Brush.Style := bsClear;
-    Canvas.TextOut(AX, Y + Ln.H - PxOf(Pa.Cells[AFrom].St) * 12 div 10 + 1, Txt);
+    if Txt <> '' then Canvas.TextOut(From_, Ty, Txt);
     Canvas.Brush.Style := bsSolid;
   end;
 
@@ -1202,7 +1972,35 @@ begin
   if Enabled then Tx := TokenColor(T.Text) else Tx := TokenColor(T.TextSoft);
   SelBg := TokenColor(T.Accent);
   SelTx := TokenColor(T.OnAccent);
+  ChipBg := TokenColor(MixHex(T.Surface, T.Accent, 0.16));
+  if FPageMode then
+  begin
+    { papir je uvijek bijel s crnim slovima, kao u ispisu, bez obzira na temu }
+    Tx := clBlack;
+    ChipBg := TColor($00FBEBDD);
+    Canvas.Brush.Style := bsSolid;
+    Canvas.Brush.Color := TokenColor(T.Soft);
+    Canvas.FillRect(0, 0, Width, Height);
+    for I := 0 to FPageCount - 1 do
+    begin
+      Y := PageGap + I * (FPageH + PageGap) - FTop;
+      if (Y + FPageH < 0) or (Y > Height) then Continue;
+      Canvas.Brush.Color := clWhite;
+      Canvas.Pen.Color := TokenColor(T.Border);
+      Canvas.Rectangle(PageLeft, Y, PageLeft + FPageW, Y + FPageH);
+      { kutne oznake margina }
+      Canvas.Pen.Color := TColor($00C8C8C8);
+      Canvas.Line(PageLeft + FPageMargin - 12, Y + FPageMargin, PageLeft + FPageMargin, Y + FPageMargin);
+      Canvas.Line(PageLeft + FPageMargin, Y + FPageMargin - 12, PageLeft + FPageMargin, Y + FPageMargin);
+      Canvas.Line(PageLeft + FPageW - FPageMargin, Y + FPageMargin, PageLeft + FPageW - FPageMargin + 12, Y + FPageMargin);
+      Canvas.Line(PageLeft + FPageW - FPageMargin, Y + FPageMargin - 12, PageLeft + FPageW - FPageMargin, Y + FPageMargin);
+      PaintFrame(FHeader, Y + FPageMargin div 2, I + 1, FPageCount);
+      PaintFrame(FFooter, Y + FPageH - FPageMargin div 2 - FrameLayout(FFooter, 1, 1).Height, I + 1, FPageCount);
+    end;
+  end;
   R := Min(T.RadiusField, Height div 2);
+  if not FPageMode then
+  begin
   if Parent <> nil then Canvas.Brush.Color := Parent.Color else Canvas.Brush.Color := Bg;
   Canvas.Pen.Style := psClear;
   Canvas.FillRect(0, 0, Width, Height);
@@ -1212,7 +2010,9 @@ begin
   if Foc then Canvas.Pen.Width := 2 else Canvas.Pen.Width := 1;
   if R > 0 then Canvas.RoundRect(0, 0, Width, Height, R * 2, R * 2) else Canvas.Rectangle(0, 0, Width, Height);
   Canvas.Pen.Width := 1;
-  Canvas.ClipRect := Rect(PadX - 2, PadY - 1, Width - PadX - BarW + 2, Height - PadY + 1);
+  end;
+  if FPageMode then Canvas.ClipRect := Rect(0, 0, Width - BarW, Height)
+  else Canvas.ClipRect := Rect(PadX - 2, PadY - 1, Width - PadX - BarW + 2, Height - PadY + 1);
   Canvas.Clipping := True;
   Vh := Height - 2 * PadY;
   A := SelA;
@@ -1220,15 +2020,38 @@ begin
   for I := 0 to High(FLines) do
   begin
     Ln := FLines[I];
-    Y := PadY + Ln.Y - FTop;
+    Y := OriginY + Ln.Y - FTop;
     if (Y + Ln.H < 0) or (Y > Height) then Continue;
     Pa := P(Ln.Para);
+    K := PicOfPara(Pa);
+    if K >= 0 then
+    begin
+      A0 := PicSize(K).W;
+      Canvas.StretchDraw(Rect(Ln.X0, Y, Ln.X0 + A0, Y + Ln.H), FPics[K].Graphic);
+      if Foc and ((Ln.Para = FCaret.Para) or (HasSel and (Ln.Para >= A.Para) and (Ln.Para <= B.Para))) then
+      begin
+        Canvas.Brush.Style := bsClear;
+        Canvas.Pen.Color := SelBg;
+        Canvas.Rectangle(Ln.X0 - 1, Y - 1, Ln.X0 + A0 + 1, Y + Ln.H + 1);
+        Canvas.Brush.Style := bsSolid;
+      end;
+      { rucica za velicinu }
+      Canvas.Brush.Color := SelBg;
+      Canvas.Pen.Color := clWhite;
+      Canvas.Rectangle(Ln.X0 + A0 - 5, Y + Ln.H - 5, Ln.X0 + A0 + 4, Y + Ln.H + 4);
+      Continue;
+    end;
+    if IsTablePara(Pa) then
+    begin
+      PaintTable(OriginX, Y, Foc and HasSel and (Cmp(PosR(Ln.Para, ParaLen(Ln.Para)), A) > 0) and (Cmp(PosR(Ln.Para, 0), B) < 0), SelBg);
+      Continue;
+    end;
     { natuknica }
     if Pa.Bullet and (Ln.C0 = 0) then
     begin
       SetFont(NoStyle, Tx);
       Canvas.Brush.Style := bsClear;
-      Canvas.TextOut(PadX + 6, Y + Ln.H - FDefPx * 12 div 10 + 1, #$E2#$80#$A2);
+      Canvas.TextOut(OriginX + 6, Y + Ln.H - FDefPx * 12 div 10 + 1, #$E2#$80#$A2);
       Canvas.Brush.Style := bsSolid;
     end;
     { crtanje po istim stilovima, s odvojenim oznacenim dijelom }
@@ -1268,7 +2091,7 @@ begin
   begin
     I := LineOf(FCaret);
     Ln := FLines[I];
-    Y := PadY + Ln.Y - FTop;
+    Y := OriginY + Ln.Y - FTop;
     Cx := XOf(FCaret);
     Canvas.Pen.Color := Tx;
     Canvas.Line(Cx, Y + 1, Cx, Y + Ln.H - 1);
@@ -1413,6 +2236,8 @@ begin
 end;
 
 procedure TaRichSurface.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  I: Integer;
 begin
   inherited MouseDown(Button, Shift, X, Y);
   if not Focused then SetFocus;
@@ -1424,6 +2249,22 @@ begin
     FDragging := False;
     Exit;
   end;
+  I := PictureHandleAt(X, Y);
+  if (I >= 0) and not FReadOnly then
+  begin
+    FDragPic := PicOfPara(P(FLines[I].Para));
+    FDragPicLeft := FLines[I].X0;
+    MoveTo(PosR(FLines[I].Para, 0), False);
+    FDragging := False;
+    Exit;
+  end;
+  FDragCol := ColumnBorderAt(X, Y);
+  if (FDragCol >= 0) and not FReadOnly then
+  begin
+    FDragging := False;
+    Exit;
+  end;
+  FDragCol := -1;
   MoveTo(PosAt(X, Y), ssShift in Shift);
   FDragging := True;
 end;
@@ -1431,6 +2272,20 @@ end;
 procedure TaRichSurface.MouseMove(Shift: TShiftState; X, Y: Integer);
 begin
   inherited MouseMove(Shift, X, Y);
+  if FDragPic >= 0 then
+  begin
+    if ssLeft in Shift then DragPicture(X);
+    Exit;
+  end;
+  if FDragCol >= 0 then
+  begin
+    if ssLeft in Shift then DragColumn(X);
+    Exit;
+  end;
+  if FPageMode then
+    if (not FReadOnly) and (PictureHandleAt(X, Y) >= 0) then Cursor := crSizeNWSE
+    else if (not FReadOnly) and (Length(FTable.Titles) > 1) and (ColumnBorderAt(X, Y) >= 0) then Cursor := crHSplit
+    else Cursor := crIBeam;
   if FDragging and (ssLeft in Shift) then
   begin
     MoveTo(PosAt(X, Y), True);
@@ -1443,15 +2298,34 @@ procedure TaRichSurface.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: 
 begin
   inherited MouseUp(Button, Shift, X, Y);
   FDragging := False;
+  if FDragPic >= 0 then
+  begin
+    FDragPic := -1;
+    if Assigned(FOnPicture) then FOnPicture(Self);
+  end;
+  if FDragCol >= 0 then
+  begin
+    FDragCol := -1;
+    if Assigned(FOnColumns) then FOnColumns(Self);
+  end;
 end;
 
 procedure TaRichSurface.DblClick;
 var
   M: TPoint;
   Q, A, B: TRPos;
+  I: Integer;
 begin
   inherited DblClick;
   M := ScreenToClient(Mouse.CursorPos);
+  if FPageMode and Assigned(FOnFrame) and (M.X >= PageLeft) and (M.X <= PageLeft + FPageW) then
+  begin
+    EnsureLayout;
+    { polozaj unutar lista na koji se kliknulo }
+    I := (M.Y + FTop - PageGap) mod (FPageH + PageGap);
+    if (I >= 0) and (I < FBodyTop) then begin FDragging := False; FOnFrame(Self, False); Exit; end;
+    if (I > FBodyBottom) and (I <= FPageH) then begin FDragging := False; FOnFrame(Self, True); Exit; end;
+  end;
   Q := PosAt(M.X, M.Y);
   A := Q;
   B := Q;

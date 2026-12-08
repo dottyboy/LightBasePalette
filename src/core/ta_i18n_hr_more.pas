@@ -158,5 +158,9 @@ initialization
   RegisterTranslations('hr', ['Other', 'Ostalo', 'List', 'Popis']);
   RegisterTranslations('hr', ['January', 'siječanj', 'February', 'veljača', 'March', 'ožujak', 'April', 'travanj', 'May', 'svibanj', 'June', 'lipanj', 'July', 'srpanj', 'August', 'kolovoz', 'September', 'rujan', 'October', 'listopad', 'November', 'studeni', 'December', 'prosinac', 'Mon', 'Pon', 'Tue', 'Uto', 'Wed', 'Sri', 'Thu', 'Čet', 'Fri', 'Pet', 'Sat', 'Sub', 'Sun', 'Ned', 'Today', 'Danas']);
   RegisterTranslations('hr', ['Delete the selected records?', 'Obrisati odabrane zapise?']);
+  RegisterTranslations('hr', ['Expression', 'Izraz', 'Expression, e.g. Zaokruzi([dug] * 1.1, 2)', 'Izraz, npr. Zaokruzi([dug] * 1.1, 2)']);
+  RegisterTranslations('hr', ['Header…', 'Zaglavlje…', 'Footer…', 'Podnožje…', 'Header (repeats on every page)', 'Zaglavlje (ponavlja se na svakom listu)',
+    'Footer (repeats on every page)', 'Podnožje (ponavlja se na svakom listu)', 'The picture is too big (at most 1.5 MB).', 'Slika je prevelika (najviše 1,5 MB).',
+    'The file is not a picture.', 'Datoteka nije slika.', 'picture saved', 'spremljena', 'no picture', 'nema je', 'Signature', 'Potpis', 'Choose…', 'Odaberi…']);
 
 end.

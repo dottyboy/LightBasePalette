@@ -55,6 +55,7 @@ type
     Bold, Italic, Underline: Boolean;
     Color: Integer;
     Px: Integer;
+    Pic: string;          { neprazno = slika (logo, potpis) umjesto teksta; W i visina retka su njezine mjere }
   end;
 
   TRtLine = record
@@ -65,6 +66,23 @@ type
   TRtLayout = record
     Lines: array of TRtLine;
     Height: Integer;
+  end;
+
+  { mjere slike onako kako se stavlja na papir }
+  TRtPicSize = record
+    Name: string;
+    W, H: Integer;
+  end;
+
+type
+  { tablica stavki dopisa onako kako ce izaci na papiru, za prikaz u uredjivacu sa stranicom }
+  TRtTable = record
+    Titles, Aligns: array of string;       { po stupcu; poravnanje 'left'/'right'/'center' }
+    Weights: array of Double;              { udio sirine po stupcu }
+    Rows: array of array of string;        { prvih nekoliko redaka, vec oblikovanih }
+    More: Integer;                         { koliko redaka nije pokazano }
+    TotalCol: Integer;                     { -1 = nema retka zbroja }
+    TotalLabel, TotalText: string;
   end;
 
 const
@@ -78,6 +96,13 @@ function RtToPlain(const AHtml: string): string;
 function RtLooksRich(const AText: string): Boolean;
 { slaze odlomke u zadanu sirinu (px); ADefaultPx = zadana velicina fonta u px }
 function RtLayoutDoc(ADoc: TRtDoc; AWidth, ADefaultPx: Integer; ADefaultColor: Integer): TRtLayout;
+{ 'logo' ili 'potpis' kad je odlomak samo ta oznaka, inace '' }
+function RtPictureName(const AParaText: string): string;
+{ odlomci jedan ispod drugog (prazan odlomak je prazan redak, odlomak sa slikom je slika). Tako se slazu zaglavlje
+  i podnozje dopisa, u ispisu i u uredjivacu. Slika bez zadanih mjera ne zauzima mjesto. }
+function RtStack(ADoc: TRtDoc; AWidth, ADefaultPx: Integer; const APics: array of TRtPicSize): TRtLayout;
+{ dio lista za tekst: zaglavlje i podnozje stoje na pola margine i po potrebi ga suzavaju }
+procedure RtBodyArea(APageH, AMargin, AHeadH, AFootH: Integer; out ATop, ABottom: Integer);
 
 implementation
 
@@ -546,6 +571,84 @@ begin
   finally
     Bmp.Free;
   end;
+end;
+
+function RtPictureName(const AParaText: string): string;
+var
+  S: string;
+begin
+  S := LowerCase(Trim(AParaText));
+  if S = '[logo]' then Result := 'logo'
+  else if S = '[potpis]' then Result := 'potpis'
+  else Result := '';
+end;
+
+function RtStack(ADoc: TRtDoc; AWidth, ADefaultPx: Integer; const APics: array of TRtPicSize): TRtLayout;
+var
+  I, J, K, Y, N: Integer;
+  One: TRtDoc;
+  Pa: TRtPara;
+  Lay: TRtLayout;
+  Name_: string;
+  Seg: TRtSeg;
+begin
+  Result.Height := 0;
+  SetLength(Result.Lines, 0);
+  Y := 0;
+  for I := 0 to ADoc.Count - 1 do
+  begin
+    Name_ := RtPictureName(ADoc[I].PlainText);
+    if Name_ <> '' then
+    begin
+      for K := 0 to High(APics) do
+        if (APics[K].Name = Name_) and (APics[K].W > 0) then
+        begin
+          Seg := Default(TRtSeg);
+          Seg.Pic := Name_;
+          Seg.W := APics[K].W;
+          if ADoc[I].Align = raRight then Seg.X := AWidth - Seg.W
+          else if ADoc[I].Align = raCenter then Seg.X := (AWidth - Seg.W) div 2;
+          N := Length(Result.Lines);
+          SetLength(Result.Lines, N + 1);
+          Result.Lines[N].Y := Y;
+          Result.Lines[N].H := APics[K].H;
+          SetLength(Result.Lines[N].Segs, 1);
+          Result.Lines[N].Segs[0] := Seg;
+          Inc(Y, APics[K].H);
+          Break;
+        end;
+      Continue;
+    end;
+    One := TRtDoc.Create;
+    try
+      Pa := One.AddPara;
+      Pa.Align := ADoc[I].Align;
+      Pa.Bullet := ADoc[I].Bullet;
+      for J := 0 to High(ADoc[I].Runs) do Pa.AddRun(ADoc[I].Runs[J]);
+      Lay := RtLayoutDoc(One, AWidth, ADefaultPx, 0);
+    finally
+      One.Free;
+    end;
+    if Length(Lay.Lines) = 0 then Inc(Y, ADefaultPx * 13 div 10)
+    else
+      for J := 0 to High(Lay.Lines) do
+      begin
+        N := Length(Result.Lines);
+        SetLength(Result.Lines, N + 1);
+        Result.Lines[N] := Lay.Lines[J];
+        Result.Lines[N].Y := Y;
+        Inc(Y, Lay.Lines[J].H);
+      end;
+  end;
+  Result.Height := Y;
+end;
+
+procedure RtBodyArea(APageH, AMargin, AHeadH, AFootH: Integer; out ATop, ABottom: Integer);
+begin
+  ATop := AMargin;
+  if (AHeadH > 0) and (AMargin div 2 + AHeadH + 12 > ATop) then ATop := AMargin div 2 + AHeadH + 12;
+  ABottom := APageH - AMargin;
+  if (AFootH > 0) and (APageH - AMargin div 2 - AFootH - 12 < ABottom) then ABottom := APageH - AMargin div 2 - AFootH - 12;
 end;
 
 end.

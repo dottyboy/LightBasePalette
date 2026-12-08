@@ -405,7 +405,13 @@ begin
             if SameText(It.Align, 'right') then X := (It.X + It.W) * Mm - W
             else if SameText(It.Align, 'center') then X := (It.X + It.W / 2) * Mm - W / 2;
             Y := (It.Y + It.H / 2 + Px * 0.35) * Mm;
-            Pg.WriteText(X, Y, It.Text, 0, It.Underline);
+            Pg.WriteText(X, Y, It.Text, 0, False);
+            { fpPDF uz ugradeni TrueType font ne crta podcrtavanje, pa je to obicna crta ispod teksta }
+            if It.Underline then
+            begin
+              Pg.SetColor(PdfColor(It.Color), True);
+              Pg.DrawLine(X, Y + Px * 0.14 * Mm, X + W, Y + Px * 0.14 * Mm, Max(Px * 0.06 * Mm, 0.1));
+            end;
           end;
         end;
       end;

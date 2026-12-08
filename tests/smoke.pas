@@ -2619,15 +2619,118 @@ begin
 end;
 
 { dopisi: tekst s poljima i tablicom }
+{ the page editor: tiles for fields, round trip, pages, and the same line breaks as the print }
+procedure TestLetterPage;
+var
+  F: TForm;
+  Ed: TaOwnRichEdit;
+  S: TaRichSurface;
+  Doc: TRtDoc;
+  Lay: TRtLayout;
+  Html, Long_: string;
+  I: Integer;
+  Tb: TRtTable;
+  Bm: TBitmap;
+  Png: TPortableNetworkGraphic;
+  Ms: TStringStream;
+begin
+  F := TForm.CreateNew(nil);
+  try
+    F.SetBounds(0, 0, 900, 600);
+    Ed := TaOwnRichEdit.Create(F);
+    Ed.Parent := F;
+    Ed.SetBounds(0, 0, 880, 580);
+    S := Ed.Surface;
+    S.PageMode := True;
+    S.FieldChips := True;
+    S.SetBaseFont(RtFontName, 15);
+    Ed.Html := '<p>Poštovani [naziv], dug je [dug|0.00] i {[dug] * 2}.</p>';
+    Check(S.FieldCount = 3, 'letter page: fields and expressions become tiles (' + IntToStr(S.FieldCount) + ')');
+    Check((Pos('[naziv]', Ed.Html) > 0) and (Pos('[dug|0.00]', Ed.Html) > 0) and (Pos('{[dug] * 2}', Ed.Html) > 0), 'letter page: tiles are saved as their marks: ' + Ed.Html);
+    { a tile is one character: one step of selection takes all of it }
+    S.SelectFlat(10, 1);
+    Check(S.SelectedText = '[naziv]', 'letter page: a tile cannot be split: ' + S.SelectedText);
+    S.InsertField('[grad]');
+    Check((S.FieldCount = 3) and (Pos('[grad]', Ed.Html) > 0) and (Pos('[naziv]', Ed.Html) = 0), 'letter page: inserting over a selected tile replaces it');
+    S.Undo;
+    Check(Pos('[naziv]', Ed.Html) > 0, 'letter page: undo brings the tile back');
+    S.SelectFlat(0, 0);
+    S.InsertText('[adresa] ');
+    Check((S.FieldCount = 4) and (Pos('[adresa] Po', Ed.Html) > 0), 'letter page: a typed or pasted mark becomes a tile');
+    Ed.Html := '<p>ispred iza</p>';
+    S.SelectFlat(7, 0);
+    S.InsertField('[tablica]', True);
+    Check((S.ParaCount = 3) and (Pos('<p>[tablica]</p>', Ed.Html) > 0), 'letter page: the table gets a line of its own: ' + Ed.Html);
+    Long_ := '';
+    for I := 1 to 60 do Long_ := Long_ + 'riječ' + IntToStr(I) + ' dovoljno dugačkog teksta za prijelom. ';
+    Html := '<p>' + Trim(Long_) + '</p>';
+    Ed.Html := Html;
+    Doc := TRtDoc.Create;
+    try
+      Doc.LoadHtml(Html);
+      Lay := RtLayoutDoc(Doc, DefPageW - 2 * LetterMargin, 15, 0);
+    finally
+      Doc.Free;
+    end;
+    Check(S.LineCount = Length(Lay.Lines), 'letter page: editor and print break the same number of lines (' + IntToStr(S.LineCount) + ' / ' + IntToStr(Length(Lay.Lines)) + ')');
+    Check(S.PageCount = 1, 'letter page: one sheet');
+    Html := '';
+    for I := 1 to 80 do Html := Html + '<p>redak ' + IntToStr(I) + '</p>';
+    Ed.Html := Html;
+    Check(S.PageCount = 2, 'letter page: 80 lines take two sheets (' + IntToStr(S.PageCount) + ')');
+    { the item table in the page }
+    Ed.Html := '<p>prije</p><p>[tablica]</p><p>poslije</p>';
+    Tb := Default(TRtTable);
+    SetLength(Tb.Titles, 3); Tb.Titles[0] := 'a'; Tb.Titles[1] := 'b'; Tb.Titles[2] := 'c';
+    SetLength(Tb.Aligns, 3); Tb.Aligns[0] := 'left'; Tb.Aligns[1] := 'left'; Tb.Aligns[2] := 'right';
+    SetLength(Tb.Weights, 3); Tb.Weights[0] := 2; Tb.Weights[1] := 2; Tb.Weights[2] := 1;
+    Tb.TotalCol := -1;
+    S.SetTable(Tb);
+    I := S.ColumnEdgeX(0);
+    Check((S.ColumnCount = 3) and (I > 0) and (Abs((S.ColumnEdgeX(1) - I) - (DefPageW - 2 * LetterMargin) * 2 div 5) <= 1),
+      'letter page: the table is drawn with the column shares of the print');
+    Check(Pos('<p>[tablica]</p>', Ed.Html) > 0, 'letter page: the table stays a mark in the saved text');
+    { header, footer and pictures on the page }
+    Check((S.BodyTop = LetterMargin) and (S.BodyBottom = DefPageH - LetterMargin), 'letter page: without header and footer the margins are the plain ones');
+    Html := '';
+    for I := 1 to 6 do Html := Html + '<p>zaglavlje ' + IntToStr(I) + '</p>';
+    S.SetFrame(Html, Html);
+    Check((S.BodyTop > LetterMargin) and (S.BodyBottom < DefPageH - LetterMargin), 'letter page: a tall header and footer make the text area smaller');
+    S.SetFrame('', '');
+    Ed.Html := '<p>[logo]</p><p>tekst</p>';
+    Check(S.PictureCorner('logo').X < 0, 'letter page: without a picture the mark stays a tile');
+    Bm := TBitmap.Create;
+    Png := TPortableNetworkGraphic.Create;
+    Ms := TStringStream.Create('');
+    try
+      Bm.SetSize(200, 50);
+      Png.Assign(Bm);
+      Png.SaveToStream(Ms);
+      S.SetPicture('logo', Ms.DataString, 100);
+    finally
+      Ms.Free;
+      Png.Free;
+      Bm.Free;
+    end;
+    Check((S.PictureCorner('logo').X > 0) and (S.PictureWidth('logo') = 100) and (Pos('<p>[logo]</p>', Ed.Html) > 0), 'letter page: the logo is drawn and stays a mark in the saved text');
+  finally
+    F.Free;
+  end;
+end;
+
 procedure TestLetters;
 var
   Db: TAppDb;
   D, D2: TaLetterDef;
   Rep: TaRenderedReport;
   Err, Tx, Xt: string;
-  I, Pg: Integer;
+  I, J, K, Pg: Integer;
   Uz: TUnZipper;
   XDoc: TXMLDocument;
+  Tb: TRtTable;
+  Bm: TBitmap;
+  Png: TPortableNetworkGraphic;
+  Psz: TRtPicSize;
 begin
   if FileExists('/tmp/ta_letters.db') then DeleteFile('/tmp/ta_letters.db');
   Db := TAppDb.Create;
@@ -2712,6 +2815,141 @@ begin
     D.Columns := '';
     Tx := LetterPlainText(Db, D, Err);
     Check((Pos('broj', Tx) > 0) and (Pos('iznos', Tx) > 0), 'letters: without columns the table shows the query columns');
+
+    { the same letter, formatted (as the page editor saves it) }
+    D.Columns := 'broj|Broj računa||left|2' + LineEnding + 'datum|Datum||left|2' + LineEnding + 'iznos|Iznos|0.00|right|1';
+    Check(not LetterIsRich(D.Body), 'rich letters: the old text is not taken as formatted');
+    D.Body := LetterBodyToHtml(D.Body);
+    Check(LetterIsRich(D.Body) and (LetterBodyToHtml(D.Body) = D.Body) and (Pos('<p align="right"><b>[firma_naziv]</b></p>', D.Body) > 0),
+      'rich letters: > ^ # become alignment and bold: ' + Copy(D.Body, 1, 80));
+    Tx := LetterPlainText(Db, D, Err);
+    Check((Pos('Moja tvrtka d.o.o.', Tx) > 0) and (Pos('Ana d.o.o.', Tx) > 0) and (Pos('Oznaka: 10.', Tx) > 0) and (Pos('2026-005', Tx) > 0) and
+      (Pos('Ukupno | ' + FormatValue(750.0, '0.00'), Tx) > 0) and (Pos('Ukupno dugujete ' + FormatValue(750.0, '0.00') + ' EUR.', Tx) > 0),
+      'rich letters: fields, expression, table and total as before: ' + Err);
+    Rep := RenderLetters(Db, D, Err, '2');
+    Check((Rep <> nil) and (Rep.PageCount = 1), 'rich letters: one recipient');
+    Rep.Free;
+    D.Body := '<p align="center"><b>Naslov</b></p><p>a <i>kosa</i> <u>crta</u> <font color="#c00000" size="18">veliko</font></p><p list="1">stavka [naziv]</p>';
+    Rep := RenderLetters(Db, D, Err, '1');
+    Xt := '';
+    if Rep <> nil then
+      for I := 0 to Rep.Page(0).Items.Count - 1 do
+        with TaRItem(Rep.Page(0).Items[I]) do
+        begin
+          if (Text = 'kosa') and Italic then Xt := Xt + 'i';
+          if (Text = 'crta') and Underline then Xt := Xt + 'u';
+          if (Text = 'veliko') and (FontPx = 24) and (Color = $0000C0) then Xt := Xt + 'c';
+          if (Text = 'Naslov') and Bold and (X > 200) then Xt := Xt + 'n';
+          if Pos('Ana', Text) > 0 then Xt := Xt + 'f';
+        end;
+    Check(Xt = 'niucf', 'rich letters: centre, italic, underline, colour, size, bullet and a field reach the page: ' + Xt);
+    Check((Rep <> nil) and ExportPdf(Rep, '/tmp/ta_letters_rich.pdf', Err), 'rich letters: PDF export (' + Err + ')');
+    Rep.Free;
+    DeleteFile('/tmp/ta_letters_rich.docx');
+    Check(ExportLettersDocx(Db, D, '/tmp/ta_letters_rich.docx', Err, '1'), 'rich letters: Word export (' + Err + ')');
+    Uz := TUnZipper.Create;
+    try
+      Uz.FileName := '/tmp/ta_letters_rich.docx';
+      Uz.OutputPath := '/tmp/ta_letters_rich';
+      ForceDirectories('/tmp/ta_letters_rich');
+      Uz.UnZipAllFiles;
+    finally
+      Uz.Free;
+    end;
+    Xt := LoadTextFile('/tmp/ta_letters_rich/word/document.xml');
+    Check((Pos('<w:i/>', Xt) > 0) and (Pos('<w:color w:val="C00000"/>', Xt) > 0) and (Pos('Ana d.o.o.', Xt) > 0), 'rich letters: the .docx keeps the formatting');
+    { the table shown in the page editor: rows of the first recipient, as they print }
+    Check(LetterTablePreview(Db, D, 3, Tb, Err) and (Err = '') and (Length(Tb.Titles) = 3) and (Length(Tb.Rows) = 3) and (Tb.More = 2) and
+      (Tb.Rows[0][1] = '10.01.2026') and (Tb.Aligns[2] = 'right') and (Tb.TotalCol = 2) and (Tb.TotalText = FormatValue(750.0, '0.00')),
+      'letter table: first recipient, three of five rows, total of all: ' + Err);
+    Xt := D.DetailSql;
+    D.DetailSql := 'SELECT nema FROM nigdje';
+    Check(LetterTablePreview(Db, D, 3, Tb, Err) and (Err <> '') and (Length(Tb.Titles) = 3) and (Length(Tb.Rows) = 0),
+      'letter table: a wrong query still shows the columns and says why');
+    D.DetailSql := Xt;
+    Check(LetterColumnsWithWeights('broj|Broj||left|2' + LineEnding + '# napomena' + LineEnding + 'iznos', [], [70, 30]) =
+      'broj|Broj||left|70' + LineEnding + '# napomena' + LineEnding + 'iznos|iznos|||30', 'letter table: dragged widths go into the column list');
+    Check(LetterColumnsWithWeights('', ['a', 'b'], [40, 60]) = 'a|a|||40' + LineEnding + 'b|b|||60', 'letter table: widths make a list when there was none');
+    TestLetterPage;
+
+    { header, footer, page numbers and pictures }
+    Bm := TBitmap.Create;
+    Png := TPortableNetworkGraphic.Create;
+    try
+      Bm.SetSize(200, 50);
+      Bm.Canvas.Brush.Color := clNavy;
+      Bm.Canvas.FillRect(0, 0, 200, 50);
+      Png.Assign(Bm);
+      Png.SaveToFile('/tmp/ta_logo.png');
+    finally
+      Png.Free;
+      Bm.Free;
+    end;
+    Check(LetterPictureBytes(Db, 'logo') = '', 'letter frame: no picture at first');
+    Check(LetterSetPicture(Db, 'logo', '/tmp/ta_logo.png', Err) and (LetterPictureBytes(Db, 'logo') <> ''), 'letter frame: the logo is stored with the company data (' + Err + ')');
+    Check(not LetterSetPicture(Db, 'potpis', '/tmp/ta_letters.db', Err) and (Err <> ''), 'letter frame: a file that is not a picture is refused');
+    Check(LetterPictureSize(LetterPictureBytes(Db, 'logo'), 120, Psz) and (Psz.W = 120) and (Psz.H = 30), 'letter frame: the picture keeps its proportions');
+    D.Body := '<p align="right">[logo]</p><p>[tablica]</p><p>[potpis]</p><p>kraj</p>';
+    D.Header := '<p>[logo]</p><p>Za: [naziv]</p>';
+    D.Footer := '<p align="center">Stranica [stranica] od [stranica_ukupno]</p>';
+    D.LogoW := 120;
+    Rep := RenderLetters(Db, D, Err, '4');
+    Check((Rep <> nil) and (Rep.PageCount >= 2), 'letter frame: a long letter (' + Err + ')');
+    if Rep <> nil then
+    begin
+      Xt := '';
+      for I := 0 to Rep.PageCount - 1 do
+      begin
+        K := 0;
+        Tx := '';
+        for J := 0 to Rep.Page(I).Items.Count - 1 do
+          with TaRItem(Rep.Page(I).Items[J]) do
+          begin
+            if (Kind = 'Image') and (W = 120) then Inc(K);
+            if Kind = 'Text' then Tx := Tx + Text + ' ';
+          end;
+        if (Pos('Za: Veliki d.d.', Tx) = 0) or (Pos('Stranica ' + IntToStr(I + 1) + ' od ' + IntToStr(Rep.PageCount), Tx) = 0) then Xt := Xt + 'frame missing on ' + IntToStr(I + 1) + '; ';
+        if (I = 0) and (K <> 2) then Xt := Xt + 'logos on page 1: ' + IntToStr(K) + '; ';
+        if (I > 0) and (K <> 1) then Xt := Xt + 'logos on page ' + IntToStr(I + 1) + ': ' + IntToStr(K) + '; ';
+        if Pos('[potpis]', Tx) > 0 then Xt := Xt + 'missing picture printed as text; ';
+      end;
+      Check(Xt = '', 'letter frame: header, footer with page numbers and the logo on every page ' + Xt);
+      Rep.Free;
+    end;
+    DeleteFile('/tmp/ta_letters_pic.docx');
+    Check(ExportLettersDocx(Db, D, '/tmp/ta_letters_pic.docx', Err, '2'), 'letter frame: Word with a picture (' + Err + ')');
+    Uz := TUnZipper.Create;
+    try
+      Uz.FileName := '/tmp/ta_letters_pic.docx';
+      Uz.OutputPath := '/tmp/ta_letters_pic';
+      ForceDirectories('/tmp/ta_letters_pic');
+      Uz.UnZipAllFiles;
+    finally
+      Uz.Free;
+    end;
+    Xt := LoadTextFile('/tmp/ta_letters_pic/word/document.xml');
+    Check(FileExists('/tmp/ta_letters_pic/word/media/logo.png') and (Pos('r:embed="rIdLogo"', Xt) > 0) and
+      (Pos('Id="rIdLogo"', LoadTextFile('/tmp/ta_letters_pic/word/_rels/document.xml.rels')) > 0) and (Pos('Stranica 1 od 1', Xt) > 0) and (Pos('Za: Ivo obrt', Xt) > 0),
+      'letter frame: the .docx carries the picture and the header');
+    try
+      ReadXMLFile(XDoc, '/tmp/ta_letters_pic/word/document.xml');
+      XDoc.Free;
+      Check(True, 'letter frame: the .docx with a picture is well-formed');
+    except
+      on E: Exception do Check(False, 'letter frame: .docx not well-formed: ' + E.Message);
+    end;
+    Rep := RenderLetters(Db, D, Err, '2');
+    Check((Rep <> nil) and ExportPdf(Rep, '/tmp/ta_letters_pic.pdf', Err), 'letter frame: PDF with pictures (' + Err + ')');
+    Rep.Free;
+    D2 := TaLetterDef.Create;
+    try
+      D2.FromJson(D.ToJson);
+      Check((D2.Header = D.Header) and (D2.Footer = D.Footer) and (D2.LogoW = 120), 'letter frame: survives JSON');
+    finally
+      D2.Free;
+    end;
+    LetterRemovePicture(Db, 'logo');
+    Check(LetterPictureBytes(Db, 'logo') = '', 'letter frame: the picture can be removed');
   finally
     D.Free;
     ActiveDb := nil;

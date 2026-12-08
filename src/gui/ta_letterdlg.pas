@@ -1,5 +1,5 @@
 unit ta_letterdlg;
-{ Uredjivac dopisa (tekst s poljima + tablica), pregled, izvoz u Word i PDF. }
+{ Uredjivac dopisa: postavke lijevo, desno stranica kakva ce se ispisati (polja su plocice); pregled, Word i PDF. }
 
 {$mode objfpc}{$H+}
 
@@ -21,7 +21,7 @@ function LoadLetter(ADb: TAppDb; const AName: string): TaLetterDef;
 implementation
 
 uses
-  ta_i18n;
+  ta_i18n, ta_richtext, ta_ownrich;
 
 
 function LoadLetter(ADb: TAppDb; const AName: string): TaLetterDef;
@@ -124,12 +124,25 @@ type
     Form: TForm;
     Name, Source, Filter, TotalField, TotalLabel, FontPx: TEdit;
     SrcBox: TComboBox;
-    Detail, Cols, Body: TMemo;
+    Detail, Cols: TMemo;
+    Body: TaOwnRichEdit;
     InsBox: TComboBox;
     Saved: Boolean;
     IsNew: Boolean;
+    Header, Footer: string;
+    LogoW, SignW: Integer;
+    procedure RefreshPictures;
+    function HavePicture(const AName: string): Boolean;
+    procedure PictureResized(Sender: TObject);
+    procedure EditFrame(Sender: TObject; AFooter: Boolean);
+    procedure HeaderClick(Sender: TObject);
+    procedure FooterClick(Sender: TObject);
     procedure SrcChange(Sender: TObject);
     procedure InsertChange(Sender: TObject);
+    procedure FontChange(Sender: TObject);
+    procedure TableChange(Sender: TObject);
+    procedure ColumnsDragged(Sender: TObject);
+    procedure RefreshTable;
     procedure SaveClick(Sender: TObject);
     procedure PreviewClick(Sender: TObject);
     procedure WordClick(Sender: TObject);
@@ -147,7 +160,11 @@ begin
   Result.Filter := Trim(Filter.Text);
   Result.DetailSql := Trim(Detail.Text);
   Result.Columns := Trim(Cols.Text);
-  Result.Body := Body.Text;
+  Result.Body := Body.Html;
+  Result.Header := Header;
+  Result.Footer := Footer;
+  Result.LogoW := LogoW;
+  Result.SignW := SignW;
   Result.TotalField := Trim(TotalField.Text);
   Result.TotalLabel := Trim(TotalLabel.Text);
   if Result.TotalLabel = '' then Result.TotalLabel := 'Ukupno';
@@ -243,6 +260,8 @@ begin
     F.Free;
   end;
   InsBox.Items.Add('[tablica]');
+  InsBox.Items.Add('[logo]');
+  InsBox.Items.Add('[potpis]');
   InsBox.Items.Add('[ukupno]');
   InsBox.Items.Add('[stavki]');
   InsBox.Items.Add('[datum]');
@@ -259,17 +278,220 @@ end;
 procedure TLetterDlg.SrcChange(Sender: TObject);
 begin
   RefreshFields;
+  RefreshTable;
+end;
+
+{ tablica u listu prema onome sto je upisano lijevo, s redcima prvog primatelja }
+procedure TLetterDlg.RefreshTable;
+var
+  D: TaLetterDef;
+  T: TRtTable;
+  Err: string;
+begin
+  if Body = nil then Exit;
+  D := ToDef;
+  try
+    Db.ClearParams;
+    if not LetterTablePreview(Db, D, 5, T, Err) then T := Default(TRtTable);
+    Body.Surface.SetTable(T);
+    if Err <> '' then
+    begin
+      Body.Surface.Hint := Err;
+      Body.Surface.ShowHint := True;
+    end
+    else Body.Surface.ShowHint := False;
+  finally
+    D.Free;
+  end;
+end;
+
+procedure TLetterDlg.TableChange(Sender: TObject);
+begin
+  RefreshTable;
+end;
+
+{ povucene sirine upisuju se u popis stupaca (peti dio retka); bez popisa on nastaje iz upita }
+procedure TLetterDlg.ColumnsDragged(Sender: TObject);
+var
+  Titles: array of string;
+  Weights: array of Double;
+  D: TaLetterDef;
+  T: TRtTable;
+  Err: string;
+  I, N: Integer;
+begin
+  N := Body.Surface.ColumnCount;
+  SetLength(Weights, N);
+  for I := 0 to N - 1 do Weights[I] := Body.Surface.ColumnWeight(I);
+  D := ToDef;
+  try
+    SetLength(Titles, 0);
+    if Trim(D.Columns) = '' then
+    begin
+      if not LetterTablePreview(Db, D, 0, T, Err) then Exit;
+      Titles := T.Titles;
+    end;
+    Cols.Text := LetterColumnsWithWeights(D.Columns, Titles, Weights);
+  finally
+    D.Free;
+  end;
 end;
 
 procedure TLetterDlg.InsertChange(Sender: TObject);
 var
-  T: string;
+  T, E: string;
 begin
   if InsBox.ItemIndex <= 0 then Exit;
   T := InsBox.Items[InsBox.ItemIndex];
-  Body.SelText := T;
-  Body.SetFocus;
   InsBox.ItemIndex := 0;
+  if T = '{izraz}' then
+  begin
+    E := '';
+    if not InputQuery(Tr('Expression'), Tr('Expression, e.g. Zaokruzi([dug] * 1.1, 2)'), E) or (Trim(E) = '') then Exit;
+    T := '{' + Trim(E) + '}';
+  end;
+  if (T = '[logo]') and not HavePicture('logo') then Exit;
+  if (T = '[potpis]') and not HavePicture('potpis') then Exit;
+  Body.Surface.InsertField(T, (T = '[tablica]') or (T = '[logo]') or (T = '[potpis]'));
+  if Body.Surface.CanFocus then Body.Surface.SetFocus;
+end;
+
+procedure TLetterDlg.RefreshPictures;
+begin
+  Body.Surface.SetPicture('logo', LetterPictureBytes(Db, 'logo'), LogoW);
+  Body.Surface.SetPicture('potpis', LetterPictureBytes(Db, 'potpis'), SignW);
+end;
+
+{ slika jos nije zadana: odabere se datoteka i sprema uz podatke o tvrtki }
+function TLetterDlg.HavePicture(const AName: string): Boolean;
+var
+  Dlg: TOpenDialog;
+  Err: string;
+begin
+  if LetterPictureBytes(Db, AName) <> '' then Exit(True);
+  Result := False;
+  Dlg := TOpenDialog.Create(nil);
+  try
+    Dlg.Filter := 'PNG, JPEG|*.png;*.jpg;*.jpeg;*.PNG;*.JPG;*.JPEG';
+    if not Dlg.Execute then Exit;
+    if not LetterSetPicture(Db, AName, Dlg.FileName, Err) then
+    begin
+      ShowMessage(Err);
+      Exit;
+    end;
+    RefreshPictures;
+    Result := True;
+  finally
+    Dlg.Free;
+  end;
+end;
+
+procedure TLetterDlg.PictureResized(Sender: TObject);
+begin
+  LogoW := Body.Surface.PictureWidth('logo');
+  SignW := Body.Surface.PictureWidth('potpis');
+end;
+
+type
+  { prozor za zaglavlje ili podnozje: sirine kao tekst na listu }
+  TFrameDlg = class
+  public
+    Owner_: TLetterDlg;
+    Ed: TaOwnRichEdit;
+    Box: TComboBox;
+    procedure Insert(Sender: TObject);
+  end;
+
+procedure TFrameDlg.Insert(Sender: TObject);
+var
+  T, E: string;
+begin
+  if Box.ItemIndex <= 0 then Exit;
+  T := Box.Items[Box.ItemIndex];
+  Box.ItemIndex := 0;
+  if T = '{izraz}' then
+  begin
+    E := '';
+    if not InputQuery(Tr('Expression'), Tr('Expression, e.g. Zaokruzi([dug] * 1.1, 2)'), E) or (Trim(E) = '') then Exit;
+    T := '{' + Trim(E) + '}';
+  end;
+  if (T = '[logo]') and not Owner_.HavePicture('logo') then Exit;
+  if (T = '[potpis]') and not Owner_.HavePicture('potpis') then Exit;
+  Ed.Surface.InsertField(T, (T = '[logo]') or (T = '[potpis]'));
+  if Ed.Surface.CanFocus then Ed.Surface.SetFocus;
+end;
+
+procedure TLetterDlg.EditFrame(Sender: TObject; AFooter: Boolean);
+var
+  F: TForm;
+  D: TFrameDlg;
+  Html: string;
+  I: Integer;
+begin
+  F := TForm.CreateNew(Form);
+  D := TFrameDlg.Create;
+  try
+    D.Owner_ := Self;
+    if AFooter then F.Caption := Tr('Footer (repeats on every page)') else F.Caption := Tr('Header (repeats on every page)');
+    F.SetBounds(0, 0, DefPageW - 2 * LetterMargin + 28, 320);
+    F.Position := poOwnerFormCenter;
+    D.Box := TComboBox.Create(F);
+    D.Box.Parent := F;
+    D.Box.Style := csDropDownList;
+    D.Box.SetBounds(8, 6, 280, 26);
+    D.Box.Items.Assign(InsBox.Items);
+    I := D.Box.Items.IndexOf('[tablica]');
+    if I >= 0 then D.Box.Items.Delete(I);
+    D.Box.Items.Insert(1, '[stranica]');
+    D.Box.Items.Insert(2, '[stranica_ukupno]');
+    D.Box.ItemIndex := 0;
+    D.Box.OnChange := @D.Insert;
+    D.Ed := TaOwnRichEdit.Create(F);
+    D.Ed.Parent := F;
+    D.Ed.SetBounds(0, 38, F.ClientWidth, F.ClientHeight - 80);
+    D.Ed.Anchors := [akLeft, akTop, akRight, akBottom];
+    D.Ed.Surface.FieldChips := True;
+    D.Ed.Surface.SetBaseFont(RtFontName, StrToIntDef(Trim(FontPx.Text), 15));
+    if AFooter then D.Ed.Html := Footer else D.Ed.Html := Header;
+    with TButton.Create(F) do
+    begin
+      Parent := F; Caption := Tr('OK'); ModalResult := mrOk;
+      SetBounds(F.ClientWidth - 220, F.ClientHeight - 36, 100, 30);
+      Anchors := [akRight, akBottom];
+    end;
+    with TButton.Create(F) do
+    begin
+      Parent := F; Caption := Tr('Cancel'); ModalResult := mrCancel; Cancel := True;
+      SetBounds(F.ClientWidth - 112, F.ClientHeight - 36, 100, 30);
+      Anchors := [akRight, akBottom];
+    end;
+    if F.ShowModal <> mrOk then Exit;
+    Html := D.Ed.Html;
+    if Trim(RtToPlain(Html)) = '' then Html := '';
+    if AFooter then Footer := Html else Header := Html;
+    Body.Surface.SetFrame(Header, Footer);
+  finally
+    D.Free;
+    F.Free;
+  end;
+end;
+
+procedure TLetterDlg.HeaderClick(Sender: TObject);
+begin
+  EditFrame(Sender, False);
+end;
+
+procedure TLetterDlg.FooterClick(Sender: TObject);
+begin
+  EditFrame(Sender, True);
+end;
+
+procedure TLetterDlg.FontChange(Sender: TObject);
+var
+  Px: Integer;
+begin
+  Px := StrToIntDef(Trim(FontPx.Text), 0);
+  if (Px >= 8) and (Px <= 40) then Body.Surface.SetBaseFont(RtFontName, Px);
 end;
 
 function EditLetter(AOwner: TComponent; ADb: TAppDb; const AName: string; ANew: Boolean): Boolean;
@@ -277,41 +499,42 @@ var
   D: TLetterDlg;
   Def: TaLetterDef;
   T: TStringList;
-  Tmp: TStringList;
+  Side, Main, Row: TPanel;
 
   function L_(const ACap: string; X, Y: Integer): TLabel;
   begin
     Result := TLabel.Create(D.Form);
-    Result.Parent := D.Form;
+    Result.Parent := Side;
     Result.Caption := ACap;
-    Result.SetBounds(X, Y, 360, 18);
+    Result.SetBounds(X, Y, 340, 18);
   end;
 
   function Ed(X, Y, W: Integer): TEdit;
   begin
     Result := TEdit.Create(D.Form);
-    Result.Parent := D.Form;
+    Result.Parent := Side;
     Result.SetBounds(X, Y, W, 26);
   end;
 
   function Mm(X, Y, W, H: Integer): TMemo;
   begin
     Result := TMemo.Create(D.Form);
-    Result.Parent := D.Form;
+    Result.Parent := Side;
     Result.SetBounds(X, Y, W, H);
     Result.ScrollBars := ssAutoBoth;
     Result.WordWrap := False;
     Result.Font.Name := 'DejaVu Sans Mono';
-    Result.Font.Size := 10;
+    Result.Font.Size := 9;
   end;
 
-  function Bt(const ACap: string; X: Integer; AClick: TNotifyEvent): TButton;
+  function Bt(const ACap: string; X, Y: Integer; AClick: TNotifyEvent): TButton;
   begin
     Result := TButton.Create(D.Form);
-    Result.Parent := D.Form;
+    Result.Parent := Side;
     Result.Caption := ACap;
-    Result.SetBounds(X, 634, 110, 32);
+    Result.SetBounds(X, Y, 108, 30);
     Result.OnClick := AClick;
+    Result.Anchors := [akLeft, akBottom];
   end;
 
 begin
@@ -319,73 +542,76 @@ begin
   D.Db := ADb;
   D.IsNew := ANew;
   D.Form := TForm.CreateNew(AOwner);
-  Tmp := TStringList.Create;
   try
     D.Form.Caption := Tr('Letter: ') + AName;
-    D.Form.SetBounds(0, 0, 1060, 690);
+    { stranica A4 (794) s rubom stane uz stupac postavki }
+    D.Form.SetBounds(0, 0, 1240, 720);
+    if D.Form.Width > Screen.Width - 20 then D.Form.Width := Screen.Width - 20;
+    if D.Form.Height > Screen.Height - 60 then D.Form.Height := Screen.Height - 60;
     D.Form.Position := poOwnerFormCenter;
+    Side := TPanel.Create(D.Form);
+    Side.Parent := D.Form;
+    Side.BevelOuter := bvNone;
+    Side.SetBounds(0, 0, 364, D.Form.Height);
+    Side.Align := alLeft;
+    Main := TPanel.Create(D.Form);
+    Main.Parent := D.Form;
+    Main.BevelOuter := bvNone;
+    Main.Align := alClient;
     L_(Tr('Letter name'), 12, 8);
-    D.Name := Ed(12, 28, 250);
-    L_(Tr('Recipients (one letter per row)'), 280, 8);
+    D.Name := Ed(12, 28, 340);
+    L_(Tr('Recipients (one letter per row)'), 12, 60);
     D.SrcBox := TComboBox.Create(D.Form);
-    D.SrcBox.Parent := D.Form;
-    D.SrcBox.SetBounds(280, 28, 250, 26);
+    D.SrcBox.Parent := Side;
+    D.SrcBox.SetBounds(12, 80, 340, 26);
     T := ADb.UserTables;
     try D.SrcBox.Items.AddStrings(T); finally T.Free; end;
     T := ADb.ListObjects('_sys_queries');
     try D.SrcBox.Items.AddStrings(T); finally T.Free; end;
     D.SrcBox.OnChange := @D.SrcChange;
     D.SrcBox.OnExit := @D.SrcChange;
-    L_(Tr('Filter (SQL condition; empty = all)'), 548, 8);
-    D.Filter := Ed(548, 28, 490);
-    L_('SQL stavki ({polje} = polje primatelja)', 12, 62);
-    D.Detail := Mm(12, 82, 518, 100);
-    L_(Tr('Table columns: field|Title|format|alignment|share'), 12, 190);
-    D.Cols := Mm(12, 210, 518, 90);
-    L_(Tr('Column sum'), 12, 308);
-    D.TotalField := Ed(12, 328, 150);
-    L_(Tr('Sum name'), 180, 308);
-    D.TotalLabel := Ed(180, 328, 150);
-    L_(Tr('Font size (px)'), 350, 308);
-    D.FontPx := Ed(350, 328, 80);
-    L_(Tr('Letter text (line start: > right, ^ center, # bold)'), 548, 62);
+    L_(Tr('Filter (SQL condition; empty = all)'), 12, 112);
+    D.Filter := Ed(12, 132, 340);
+    L_('SQL stavki ({polje} = polje primatelja)', 12, 166);
+    D.Detail := Mm(12, 186, 340, 96);
+    L_(Tr('Table columns: field|Title|format|alignment|share'), 12, 290);
+    D.Cols := Mm(12, 310, 340, 96);
+    L_(Tr('Column sum'), 12, 414);
+    D.TotalField := Ed(12, 434, 150);
+    L_(Tr('Sum name'), 180, 414);
+    D.TotalLabel := Ed(180, 434, 150);
+    L_(Tr('Font size (px)'), 12, 468);
+    D.FontPx := Ed(12, 488, 80);
+    Bt(Tr('Preview'), 12, D.Form.Height - 84, @D.PreviewClick);
+    Bt('Word…', 128, D.Form.Height - 84, @D.WordClick);
+    Bt('PDF…', 244, D.Form.Height - 84, @D.PdfClick);
+    Bt(Tr('Save'), 12, D.Form.Height - 46, @D.SaveClick);
+    with Bt(Tr('Close'), 128, D.Form.Height - 46, nil) do ModalResult := mrCancel;
+
+    Row := TPanel.Create(D.Form);
+    Row.Parent := Main;
+    Row.BevelOuter := bvNone;
+    Row.Height := 36;
+    Row.Align := alTop;
     D.InsBox := TComboBox.Create(D.Form);
-    D.InsBox.Parent := D.Form;
+    D.InsBox.Parent := Row;
     D.InsBox.Style := csDropDownList;
-    D.InsBox.SetBounds(548, 82, 300, 26);
+    D.InsBox.SetBounds(8, 5, 280, 26);
     D.InsBox.OnChange := @D.InsertChange;
-    D.Body := Mm(548, 114, 490, 506);
-    D.Body.WordWrap := True;
-    D.Body.Font.Name := 'DejaVu Sans';
-    D.Body.Font.Size := 10;
-    L_(Tr('Help:'), 12, 366);
-    with TMemo.Create(D.Form) do
+    with TButton.Create(D.Form) do
     begin
-      Parent := D.Form;
-      SetBounds(12, 386, 518, 234);
-      ReadOnly := True;
-      ScrollBars := ssAutoVertical;
-      Text := Tr('Each recipient (source row) gets their own letter on a new page.') + LineEnding + LineEnding +
-        '[polje]  vrijednost polja primatelja, npr. [naziv]; s oblikom: [dug|0.00]' + LineEnding +
-        '{izraz}  izraz, npr. {Zaokruzi([dug] * 1.1, 2)}' + LineEnding +
-        '[tablica]  (sama u retku) tablica stavki iz SQL-a' + LineEnding +
-        '[ukupno]  zbroj stupca "Zbroj stupca";  [stavki]  broj stavki' + LineEnding +
-        '[datum] [vrijeme] [korisnik]' + LineEnding +
-        '[firma_naziv] [firma_adresa] [firma_mjesto] [firma_iban]  (Aplikacija > Podaci o tvrtki)' + LineEnding + LineEnding +
-        'SQL stavki, primjer:' + LineEnding +
-        'SELECT broj, datum, iznos FROM racuni' + LineEnding +
-        'WHERE partner_id = {id} AND placeno = 0' + LineEnding +
-        'ORDER BY datum' + LineEnding + LineEnding +
-        Tr('Columns, example:') + LineEnding +
-        'broj|Broj računa||left|2' + LineEnding +
-        'datum|Datum||left|2' + LineEnding +
-        'iznos|Iznos|0.00|right|1';
+      Parent := Row; Caption := Tr('Header…'); SetBounds(298, 4, 120, 28); OnClick := @D.HeaderClick;
     end;
-    Bt(Tr('Preview'), 548, @D.PreviewClick);
-    Bt('Word…', 664, @D.WordClick);
-    Bt('PDF…', 780, @D.PdfClick);
-    Bt(Tr('Save'), 12, @D.SaveClick);
-    with TButton.Create(D.Form) do begin Parent := D.Form; Caption := Tr('Close'); ModalResult := mrCancel; SetBounds(128, 634, 110, 32); end;
+    with TButton.Create(D.Form) do
+    begin
+      Parent := Row; Caption := Tr('Footer…'); SetBounds(424, 4, 120, 28); OnClick := @D.FooterClick;
+    end;
+    D.Body := TaOwnRichEdit.Create(D.Form);
+    D.Body.Parent := Main;
+    D.Body.Align := alClient;
+    D.Body.Surface.PageMode := True;
+    D.Body.Surface.FieldChips := True;
+    D.Body.Surface.SetPage(DefPageW, DefPageH, LetterMargin);
     { vrijednosti }
     Def := LoadLetter(ADb, AName);
     if Def = nil then
@@ -405,15 +631,32 @@ begin
       D.TotalField.Text := Def.TotalField;
       D.TotalLabel.Text := Def.TotalLabel;
       D.FontPx.Text := IntToStr(Def.FontPx);
-      D.Body.Text := Def.Body;
+      D.Body.Surface.SetBaseFont(RtFontName, Def.FontPx);
+      D.Header := Def.Header;
+      D.Footer := Def.Footer;
+      D.LogoW := Def.LogoW;
+      D.SignW := Def.SignW;
+      D.RefreshPictures;
+      D.Body.Surface.SetFrame(D.Header, D.Footer);
+      D.Body.Surface.OnFrame := @D.EditFrame;
+      D.Body.Surface.OnPicture := @D.PictureResized;
+      { stari zapis (> ^ #) otvara se vec oblikovan; sprema se tako tek na Spremi }
+      D.Body.Html := LetterBodyToHtml(Def.Body);
     finally
       Def.Free;
     end;
+    D.FontPx.OnChange := @D.FontChange;
+    D.Detail.OnExit := @D.TableChange;
+    D.Cols.OnExit := @D.TableChange;
+    D.Filter.OnExit := @D.TableChange;
+    D.TotalField.OnExit := @D.TableChange;
+    D.TotalLabel.OnExit := @D.TableChange;
+    D.Body.Surface.OnColumns := @D.ColumnsDragged;
     D.RefreshFields;
+    D.RefreshTable;
     D.Form.ShowModal;
     Result := D.Saved;
   finally
-    Tmp.Free;
     D.Form.Free;
     D.Free;
   end;
